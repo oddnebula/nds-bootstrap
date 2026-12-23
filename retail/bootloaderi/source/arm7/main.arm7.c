@@ -136,6 +136,7 @@ extern u8 dmaRomRead_LED;
 extern u8 soundFreq;
 extern u16 cacheBlockSize;
 extern char version[20];
+extern u8 wfcDns[8];
 
 extern u8 _io_dldi_size;
 bool scfgSdmmcEnabled = false;
@@ -2404,7 +2405,7 @@ int arm7_main(void) {
 			extern u32 newArm7binarySize;
 			wfcSavedId savedId;
 			fileRead((char*)&savedId, &patchOffsetCacheFile, WFC_ID_FILE_OFFSET, sizeof(savedId));
-			twlWifiPatchGame((cardengineArm7*)ce7Location, ndsHeader, newArm7binarySize, &savedId);
+			twlWifiPatchGame((cardengineArm7*)ce7Location, ndsHeader, newArm7binarySize, &savedId, wfcDns);
 		}
 #endif
 

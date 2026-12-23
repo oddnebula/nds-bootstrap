@@ -343,6 +343,22 @@ static void loadColorLut(const bool isRunFromFlashcard, const bool phatColors) {
 	}
 }
 
+// Stays 0 if it's not a full address
+static void loadIpAddress(const char* text, u8* ip) {
+	u8 parts[4];
+	toncset(ip, 0, 4);
+	for (int i = 0; i < 4; i++) {
+		char* end;
+		const long part = strtol(text, &end, 10);
+		if (end == text || part < 0 || part > 255 || (i < 3 && *end != '.')) {
+			return;
+		}
+		parts[i] = part;
+		text = end + 1;
+	}
+	tonccpy(ip, parts, 4);
+}
+
 static void load_conf(configuration* conf, const char* fn) {
 	easysave::ini config_file(fn);
 
@@ -552,6 +568,10 @@ static void load_conf(configuration* conf, const char* fn) {
 
 	// Sound/Mic frequency
 	conf->soundFreq = (bool)strtol(config_file.fetch("NDS-BOOTSTRAP", "SOUND_FREQ", "0").c_str(), NULL, 0);
+
+	// DNS servers for DS games in DSi-mode WiFi
+	loadIpAddress(config_file.fetch("NDS-BOOTSTRAP", "WFC_DNS").c_str(), conf->wfcDns);
+	loadIpAddress(config_file.fetch("NDS-BOOTSTRAP", "WFC_DNS_2").c_str(), conf->wfcDns + 4);
 
 	// DS Phat colors
 	conf->phatColors = (bool)strtol(config_file.fetch("NDS-BOOTSTRAP", "PHAT_COLORS", "0").c_str(), NULL, 0);

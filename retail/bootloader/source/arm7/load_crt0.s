@@ -92,6 +92,7 @@
 	.global cacheBlockSize
 	.global bannerSavPath
 	.global version
+	.global wfcDns
 @---------------------------------------------------------------------------------
 	.align	4
 	.arm
@@ -259,6 +260,8 @@ bannerSavPath:
 	.space	64
 version:
 	.space	20
+wfcDns:
+	.space	8
 .align 4
 
 startUp:

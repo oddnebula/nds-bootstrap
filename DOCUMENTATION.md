@@ -63,6 +63,9 @@
 - `BOOST_CPU`: Doubles the ARM9 CPU speed from 66mhz to 133mhz (default: `-1`) (Unused in B4DS mode)
 - `BOOST_VRAM`: Enables 8-bit writes to VRAM (default: `0`) (Unused in B4DS mode)
 - `SOUND_FREQ`: Changes the audio/mic frequency (`0`: 33khz, `1`: 48khz) (Does not work on DS & DS Lite consoles)
+- `WFC_DNS`: The DNS server DS games use when they go online with DSi-mode WiFi, such as `192.0.2.1`. Can point them to a replacement for Nintendo's servers (default: blank, uses the one from the console's connection settings)
+    - The 3DS doesn't pass on the DNS server from its own settings, so it has to be set here
+- `WFC_DNS_2`: The second DNS server, only used if `WFC_DNS` is set (default: blank)
 - `PHAT_COLORS`: Changes the on-screen colors to appear as if they we're displayed on a DS Phat console (Unused in B4DS mode)
 - `GUI_LANGUAGE`: The language used in the in-game menu
 - `HOTKEY`: The hotkey used for opening the in-game menu (default: `284` for `L`+`Down`+`Select`)

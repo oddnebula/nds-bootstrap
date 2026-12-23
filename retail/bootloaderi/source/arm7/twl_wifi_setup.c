@@ -69,7 +69,7 @@ static void logBytes(const char* name, const u8* data, u32 len) {
 	dbg_printf("\n");
 }
 
-void twlWifiPatchGame(const cardengineArm7* ce7, const tNDSHeader* ndsHeader, u32 arm7Size, const wfcSavedId* savedId) {
+void twlWifiPatchGame(const cardengineArm7* ce7, const tNDSHeader* ndsHeader, u32 arm7Size, const wfcSavedId* savedId, const u8* dns) {
 	u32* arm7 = (u32*)ndsHeader->arm7destination;
 	const twlWifiEngine* engine = ((u32)ce7 == CARDENGINEI_ARM7_LOCATION) ? ce7->patches->twlWifi : NULL;
 	gameWifi wifi;
@@ -87,8 +87,11 @@ void twlWifiPatchGame(const cardengineArm7* ce7, const tNDSHeader* ndsHeader, u3
 		readFirmware(slotAddr, realSlot, sizeof(realSlot));
 		engine->setup->profile = profile;
 		twlWifiSavedAddresses(addresses);
-		wfcSlotBuild(engine->slot, slotAddr, realSlot, savedId, engine->setup->profile.ssid, addresses);
 		logBytes("Saved addresses : ", addresses, WFC_ADDRESSES_SIZE - 1);
+		if (dns[0] != 0) { // The 3DS doesn't pass on the ones in its own settings
+			tonccpy(addresses + WFC_SLOT_DNS - WFC_SLOT_ADDRESSES, dns, WFC_DNS_SIZE);
+		}
+		wfcSlotBuild(engine->slot, slotAddr, realSlot, savedId, engine->setup->profile.ssid, addresses);
 		dbg_printf("Saved subnet : ");
 		dbg_hexa(addresses[WFC_ADDRESSES_SIZE-1]);
 		dbg_printf("\n");

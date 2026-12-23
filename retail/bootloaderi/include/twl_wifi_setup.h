@@ -9,7 +9,8 @@
 // Before patching: finds the saved WPA2 network, if this game could use it
 void twlWifiFindNetwork(const tNDSHeader* ndsHeader, u32 ce7Location, bool logging);
 
-// After patching: hooks the game up to the in-game driver, if that found one
-void twlWifiPatchGame(const cardengineArm7* ce7, const tNDSHeader* ndsHeader, u32 arm7Size, const wfcSavedId* savedId);
+// After patching: hooks the game up to the in-game driver, if that found one.
+// dns has two servers to use instead of the saved ones, if the first isn't 0.
+void twlWifiPatchGame(const cardengineArm7* ce7, const tNDSHeader* ndsHeader, u32 arm7Size, const wfcSavedId* savedId, const u8* dns);
 
 #endif // TWL_WIFI_SETUP_H

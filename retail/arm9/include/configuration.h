@@ -80,6 +80,7 @@ typedef struct configuration {
 	bool boostCpu;
 	bool boostVram;
 	bool soundFreq;
+	u8 wfcDns[8]; // Two servers, 0 = not set
 	bool forceSleepPatch;
 	bool volumeFix;
 	bool preciseVolumeControl;

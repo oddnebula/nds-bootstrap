@@ -78,7 +78,8 @@ Each step ends with something checkable in `NDSBTSRP.LOG` on hardware.
    then. If the real slot 1 was never set up, the WFC user ID the game makes is kept in its patch offset cache file. Games clear every slot when the others
    were never set up, so the network is put back a second after the last write. IP and DNS settings come from the saved
    network. If that has no DNS server set, the one in the real slot 1 is used. Games erase a slot whose addresses they
-   can't use, such as an IP address without a gateway, so those are changed to automatic.
+   can't use, such as an IP address without a gateway, so those are changed to automatic. A 3DS leaves all of them
+   blank, even with a DNS server set in its settings, so `WFC_DNS` in `nds-bootstrap.ini` comes first.
    On a 3DS, the launch part joins a WPA2 network and gets its data through. The in-game part is checked on a computer
    with the wireless code of five games.
 7. **Wild World online**: DWC gets an IP and reaches the server (e.g. Wiimmfi), using the game's own TCP/IP stack
