@@ -60,6 +60,15 @@ void twlWifiFindNetwork(const tNDSHeader* ndsHeader, u32 ce7Location, bool loggi
 	}
 }
 
+static void logBytes(const char* name, const u8* data, u32 len) {
+	dbg_printf(name);
+	for (u32 i = 0; i < len; i += 4) {
+		dbg_hexa(((u32)data[i] << 24) | (data[i+1] << 16) | (data[i+2] << 8) | data[i+3]);
+		dbg_printf(" ");
+	}
+	dbg_printf("\n");
+}
+
 void twlWifiPatchGame(const cardengineArm7* ce7, const tNDSHeader* ndsHeader, u32 arm7Size, const wfcSavedId* savedId) {
 	u32* arm7 = (u32*)ndsHeader->arm7destination;
 	const twlWifiEngine* engine = ((u32)ce7 == CARDENGINEI_ARM7_LOCATION) ? ce7->patches->twlWifi : NULL;
@@ -79,6 +88,15 @@ void twlWifiPatchGame(const cardengineArm7* ce7, const tNDSHeader* ndsHeader, u3
 		engine->setup->profile = profile;
 		twlWifiSavedAddresses(addresses);
 		wfcSlotBuild(engine->slot, slotAddr, realSlot, savedId, engine->setup->profile.ssid, addresses);
+		logBytes("Saved addresses : ", addresses, WFC_ADDRESSES_SIZE - 1);
+		dbg_printf("Saved subnet : ");
+		dbg_hexa(addresses[WFC_ADDRESSES_SIZE-1]);
+		dbg_printf("\n");
+		logBytes("Addresses for the game : ", engine->slot->addresses, WFC_ADDRESSES_SIZE - 1);
+		dbg_printf("DS connection slot at : ");
+		dbg_hexa(slotAddr);
+		dbg_printf("\n");
+		logBytes("Real slot status : ", &realSlot[0xE4], 12);
 		for (u32 i = 0; i < WFC_NVRAM_COUNT; i++) {
 			engine->slot->orig[i] = wifi.nvramFuncAddrs[i];
 			arm7[wifi.nvramCalls[i]] = 0xEB000000 | (((engine->nvramHooks[i] - wifi.nvramCallAddrs[i] - 8) >> 2) & 0xFFFFFF); // bl
