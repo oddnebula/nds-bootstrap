@@ -20,7 +20,7 @@ typedef void (*nvramRead)(u32 addr, u32 len, u8* dst);
 typedef void (*nvramWrite)(u32 addr, u16 len, const u8* src);
 typedef void (*nvramErase)(u32 addr);
 
-wfcSlot wfcVirtualSlot __attribute__((section(".data"))); // See setup in wm_bridge.c
+wfcSlot wfcVirtualSlot; // Only used once the bootloader has cleared it and filled it in
 
 #define SAVE_FRAMES	60 // The game erases and writes in several steps
 

@@ -29,6 +29,13 @@
 #include <nds/arm7/serial.h>
 #include "../../include/twl_wifi_wpa.h"
 
+// Only the log shows which step failed
+#ifndef TWL_WIFI_ENGINE
+#define ERR(step)	(-(step))
+#else
+#define ERR(step)	(-1)
+#endif
+
 // This is also built into the in-game engine, which defines wifiWait to hand
 // control back to the game, and leaves out the logging
 #ifndef TWL_WIFI_ENGINE
@@ -1290,27 +1297,27 @@ static bool wmiWaitFor(const bool* flag, int silentLimit) {
 }
 
 static int wmiScan(void) {
-	if (!wmiCmd32(WMI_CMD_ERROR_REPORT, 0x7F)) return -48;
-	if (!wmiCmd32(WMI_CMD_SET_HB_TIMEOUT, 0)) return -49;
+	if (!wmiCmd32(WMI_CMD_ERROR_REPORT, 0x7F)) return ERR(48);
+	if (!wmiCmd32(WMI_CMD_SET_HB_TIMEOUT, 0)) return ERR(49);
 
 	// Only the channels the firmware allows
-	if (!wmiCmd(WMI_CMD_GET_CHANNEL_LIST)) return -57;
-	if (!wmiWaitFor(&channelsReady, 8)) return -58;
+	if (!wmiCmd(WMI_CMD_GET_CHANNEL_LIST)) return ERR(57);
+	if (!wmiWaitFor(&channelsReady, 8)) return ERR(58);
 	logValue("Channels : ", channelCount);
-	if (channelCount == 0) return -59;
+	if (channelCount == 0) return ERR(59);
 
 	// Passive scan, everything else off
-	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_PROBED_SSID, 35)) return -50;
+	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_PROBED_SSID, 35)) return ERR(50);
 
-	if (!wmiBegin()) return -51;
+	if (!wmiBegin()) return ERR(51);
 	txBuf[WMI_BODY+2] = WMI_PHY_11G;
 	txBuf[WMI_BODY+3] = channelCount;
 	for (u32 i = 0; i < channelCount; i++) {
 		txPut16(WMI_BODY + 4 + i*2, channels[i]);
 	}
-	if (!wmiSend(WMI_CMD_SET_CHANNEL_PARAMS, 4 + channelCount*2)) return -51;
+	if (!wmiSend(WMI_CMD_SET_CHANNEL_PARAMS, 4 + channelCount*2)) return ERR(51);
 
-	if (!wmiBegin()) return -52;
+	if (!wmiBegin()) return ERR(52);
 	txPut16(WMI_BODY+0, 0xFFFF); // Foreground start period
 	txPut16(WMI_BODY+2, 0xFFFF); // Foreground end period
 	txPut16(WMI_BODY+4, 0xFFFF); // Background period
@@ -1318,20 +1325,20 @@ static int wmiScan(void) {
 	txPut16(WMI_BODY+8, 105); // Passive dwell time
 	txBuf[WMI_BODY+11] = WMI_SCAN_CONNECT;
 	txPut16(WMI_BODY+12, 105); // Min active dwell time
-	if (!wmiSend(WMI_CMD_SET_SCAN_PARAMS, 20)) return -52;
+	if (!wmiSend(WMI_CMD_SET_SCAN_PARAMS, 20)) return ERR(52);
 
-	if (!wmiBegin()) return -53;
+	if (!wmiBegin()) return ERR(53);
 	txBuf[WMI_BODY] = WMI_BSS_FILTER_ALL;
-	if (!wmiSend(WMI_CMD_SET_BSS_FILTER, 8)) return -53;
+	if (!wmiSend(WMI_CMD_SET_BSS_FILTER, 8)) return ERR(53);
 
-	if (!wmiBegin()) return -54;
+	if (!wmiBegin()) return ERR(54);
 	txPut32(WMI_BODY+8, 20); // Home dwell time
-	if (!wmiSend(WMI_CMD_START_SCAN, 18)) return -54;
+	if (!wmiSend(WMI_CMD_START_SCAN, 18)) return ERR(54);
 
 	const bool finished = wmiWaitFor(&scanDone, 30);
 	logValue("Scan results : ", scanResults);
-	if (sdioError) return -55;
-	return finished ? 0 : -56;
+	if (sdioError) return ERR(55);
+	return finished ? 0 : ERR(56);
 }
 
 #ifndef TWL_WIFI_ENGINE
@@ -1397,10 +1404,10 @@ static int wifiStayOnline(void);
 
 // Stops scanning and asks the firmware to join the network, as Calico does
 static int wmiJoin(void) {
-	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_BSS_FILTER, 8)) return -62;
-	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_PROBED_SSID, 35)) return -63;
+	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_BSS_FILTER, 8)) return ERR(62);
+	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_PROBED_SSID, 35)) return ERR(63);
 
-	if (!wmiBegin()) return -64;
+	if (!wmiBegin()) return ERR(64);
 	txPut16(WMI_BODY+0, 0xFFFF);
 	txPut16(WMI_BODY+2, 0xFFFF);
 	txPut16(WMI_BODY+4, 0xFFFF);
@@ -1408,27 +1415,27 @@ static int wmiJoin(void) {
 	txPut16(WMI_BODY+8, 200);
 	txBuf[WMI_BODY+11] = WMI_SCAN_CONNECT | WMI_SCAN_ACTIVE | WMI_SCAN_ROAM;
 	txPut16(WMI_BODY+12, 200);
-	if (!wmiSend(WMI_CMD_SET_SCAN_PARAMS, 20)) return -64;
+	if (!wmiSend(WMI_CMD_SET_SCAN_PARAMS, 20)) return ERR(64);
 
-	if (!wmiBegin()) return -65;
+	if (!wmiBegin()) return ERR(65);
 	txBuf[WMI_BODY+2] = WMI_PHY_11G;
-	if (!wmiSend(WMI_CMD_SET_CHANNEL_PARAMS, 4)) return -65;
+	if (!wmiSend(WMI_CMD_SET_CHANNEL_PARAMS, 4)) return ERR(65);
 
-	if (!wmiBegin()) return -66;
+	if (!wmiBegin()) return ERR(66);
 	txBuf[WMI_BODY+0] = 0xFF; // Automatic data rate
-	if (!wmiSend(WMI_CMD_SET_BIT_RATE, 3)) return -66;
+	if (!wmiSend(WMI_CMD_SET_BIT_RATE, 3)) return ERR(66);
 
-	if (!wmiBegin()) return -67;
+	if (!wmiBegin()) return ERR(67);
 	txBuf[WMI_BODY+0] = 1;
 	txBuf[WMI_BODY+1] = 4 | (10 << 4); // PS-Poll
 	txPut16(WMI_BODY+2, 0xFFF7); // Everything but 11 Mbps
-	if (!wmiSend(WMI_CMD_SET_FRAME_RATE, 4)) return -67;
+	if (!wmiSend(WMI_CMD_SET_FRAME_RATE, 4)) return ERR(67);
 
 	wmiCmd8(WMI_CMD_SYNCHRONIZE, 0);
-	if (!wmiCmd8(WMI_CMD_SET_POWER_MODE, WMI_POWER_MAX_PERFORMANCE)) return -68;
+	if (!wmiCmd8(WMI_CMD_SET_POWER_MODE, WMI_POWER_MAX_PERFORMANCE)) return ERR(68);
 	wmiCmd8(WMI_CMD_SYNCHRONIZE, 0);
 
-	if (!wmiBegin()) return -69;
+	if (!wmiBegin()) return ERR(69);
 	txPut32(WMI_BODY+0, 20); // Min and max service interval
 	txPut32(WMI_BODY+4, 20);
 	txPut32(WMI_BODY+8, 9999999); // Inactivity
@@ -1444,13 +1451,13 @@ static int wmiJoin(void) {
 	txBuf[WMI_BODY+58] = 0xFF; // RX queue
 	txBuf[WMI_BODY+59] = 1; // Periodic
 	txBuf[WMI_BODY+61] = 5; // TSID
-	if (!wmiSend(WMI_CMD_CREATE_PSTREAM, 63)) return -69;
+	if (!wmiSend(WMI_CMD_CREATE_PSTREAM, 63)) return ERR(69);
 
-	if (!wmiCmd8(WMI_CMD_SET_WSC_STATUS, 0)) return -70;
-	if (!wmiCmd8(WMI_CMD_SET_DISC_TIMEOUT, 2)) return -71;
-	if (!wmiCmd8(WMI_CMD_SET_KEEP_ALIVE, 0)) return -72;
+	if (!wmiCmd8(WMI_CMD_SET_WSC_STATUS, 0)) return ERR(70);
+	if (!wmiCmd8(WMI_CMD_SET_DISC_TIMEOUT, 2)) return ERR(71);
+	if (!wmiCmd8(WMI_CMD_SET_KEEP_ALIVE, 0)) return ERR(72);
 
-	if (!wmiBegin()) return -73;
+	if (!wmiBegin()) return ERR(73);
 	txBuf[WMI_BODY+0] = 1; // Infrastructure
 	txBuf[WMI_BODY+1] = 1; // Open system authentication
 	txBuf[WMI_BODY+2] = WMI_AUTH_WPA2_PSK;
@@ -1460,10 +1467,10 @@ static int wmiJoin(void) {
 	txCopy(WMI_BODY + 8, targetNetwork->ssid, targetNetwork->ssidLen);
 	txPut16(WMI_BODY+40, targetMhz);
 	txCopy(WMI_BODY + 42, targetBssid, sizeof(targetBssid));
-	if (!wmiSend(WMI_CMD_CONNECT, 52)) return -73;
+	if (!wmiSend(WMI_CMD_CONNECT, 52)) return ERR(73);
 
-	if (!wmiWaitFor(&wifiAssociated, 40)) return wifiDisconnected ? -74 : -75;
-	if (!wmiWaitFor(&wpaComplete, 40)) return wifiDisconnected ? -76 : -77;
+	if (!wmiWaitFor(&wifiAssociated, 40)) return wifiDisconnected ? ERR(74) : ERR(75);
+	if (!wmiWaitFor(&wpaComplete, 40)) return wifiDisconnected ? ERR(76) : ERR(77);
 	logValue("WPA2 handshake complete : ", 1);
 
 #ifdef TWL_WIFI_ENGINE
@@ -1483,7 +1490,7 @@ static int wmiJoin(void) {
 	logValue("Still connected : ", !wifiDisconnected);
 
 	wmiCmd(WMI_CMD_DISCONNECT);
-	return wifiDisconnected ? -78 : 0;
+	return wifiDisconnected ? ERR(78) : 0;
 #endif
 }
 
@@ -1506,18 +1513,18 @@ static int wmiConnect(void) {
 }
 
 static int htcHandshake(void) {
-	if (!htcRecv()) return -41;
-	if (htcBuf[0] != 0 || htcGet16(HTC_HDR) != HTC_MSG_READY) return -42;
+	if (!htcRecv()) return ERR(41);
+	if (htcBuf[0] != 0 || htcGet16(HTC_HDR) != HTC_MSG_READY) return ERR(42);
 	htcCredits = htcGet16(HTC_HDR+2);
 	logValue("HTC credits : ", htcCredits);
 	logValue("HTC credit size : ", htcGet16(HTC_HDR+4));
 
 	wmiEndpoint = htcConnect(HTC_SRV_WMI_CONTROL, 0);
-	if (wmiEndpoint == 0) return -43;
+	if (wmiEndpoint == 0) return ERR(43);
 	logValue("WMI endpoint : ", wmiEndpoint);
 	for (u16 service = HTC_SRV_WMI_DATA_BE; service <= HTC_SRV_WMI_DATA_VO; service++) {
 		const u8 endpoint = htcConnect(service, HTC_FLAGS_WMI_DATA);
-		if (endpoint == 0) return -44;
+		if (endpoint == 0) return ERR(44);
 		if (service == HTC_SRV_WMI_DATA_BE) {
 			wmiDataEndpoint = endpoint;
 		}
@@ -1526,11 +1533,11 @@ static int htcHandshake(void) {
 
 	txClear();
 	txPut16(HTC_HDR, HTC_MSG_SETUP_COMPLETE);
-	if (!htcSend(HTC_HDR + 2)) return -45;
+	if (!htcSend(HTC_HDR + 2)) return ERR(45);
 
 	for (int i = 0; ; i++) {
-		if (i == 8) return -47;
-		if (!htcRecv()) return -46;
+		if (i == 8) return ERR(47);
+		if (!htcRecv()) return ERR(46);
 		if (htcBuf[0] == wmiEndpoint && htcGet16(HTC_HDR) == WMI_EVENT_READY) {
 			break;
 		}
@@ -1544,16 +1551,16 @@ static int htcHandshake(void) {
 	// The firmware ignores WMI commands until the host reports its protocol
 	// version, at the address held in the first host interest word
 	const u32 appHostInterest = readInternWord53(hostInterestAddr);
-	if (sdioError) return -60;
+	if (sdioError) return ERR(60);
 	logValue("App host interest : ", appHostInterest);
 	writeInternWord53(appHostInterest, WMI_PROTOCOL_VERSION);
-	if (sdioError) return -61;
+	if (sdioError) return ERR(61);
 
 	readSavedNetworks();
 
 	const int scan = wmiScan();
 	if (scan != 0) return scan;
-	if (targetNetwork == NULL) return -79;
+	if (targetNetwork == NULL) return ERR(79);
 
 #ifndef TWL_WIFI_ENGINE
 	checkSavedKey();
@@ -1584,43 +1591,43 @@ static void wifiClearSecrets(void) {
 // in the same order official code uses.
 static int restartFirmware(u32 hostInterest) {
 	writeInternWord53(0x00004000, 0x00000100);
-	if (sdioError) return -25;
+	if (sdioError) return ERR(25);
 	wifiWait(0x80000);
 	const u32 resetCause = readInternWord53(0x000040C0);
-	if (sdioError) return -26;
+	if (sdioError) return ERR(26);
 	logValue("Reset cause : ", resetCause);
-	if ((resetCause & 7) != 2) return -27;
+	if ((resetCause & 7) != 2) return ERR(27);
 
 	u32 cmd = BMI_GET_TARGET_ID;
 	u32 version = 0;
-	if (!bmiSend(&cmd, sizeof(cmd)) || !bmiRecv(&version)) return -28;
+	if (!bmiSend(&cmd, sizeof(cmd)) || !bmiRecv(&version)) return ERR(28);
 	if (version == 0xFFFFFFFF) {
 		u32 size = 0;
 		u32 type = 0;
-		if (!bmiRecv(&size) || !bmiRecv(&version) || !bmiRecv(&type)) return -29;
+		if (!bmiRecv(&size) || !bmiRecv(&version) || !bmiRecv(&type)) return ERR(29);
 		logValue("BMI target type : ", type);
 	}
 	logValue("BMI version : ", version);
 
-	if (!bmiWriteMemoryWord(hostInterest + 0x00, 2)) return -30; // HTC protocol version
-	if (!bmiWriteSocReg(0x4028, 5)) return -31; // WLAN_CLOCK_CONTROL
-	if (!bmiWriteSocReg(0x4020, 0)) return -32; // WLAN_CPU_CLOCK
-	if (!bmiWriteMemoryWord(hostInterest + 0x6C, 128)) return -33; // Mailbox block size
-	if (!bmiWriteMemoryWord(hostInterest + 0x74, 0x63)) return -34;
+	if (!bmiWriteMemoryWord(hostInterest + 0x00, 2)) return ERR(30); // HTC protocol version
+	if (!bmiWriteSocReg(0x4028, 5)) return ERR(31); // WLAN_CLOCK_CONTROL
+	if (!bmiWriteSocReg(0x4020, 0)) return ERR(32); // WLAN_CPU_CLOCK
+	if (!bmiWriteMemoryWord(hostInterest + 0x6C, 128)) return ERR(33); // Mailbox block size
+	if (!bmiWriteMemoryWord(hostInterest + 0x74, 0x63)) return ERR(34);
 
 	cmd = BMI_DONE;
-	if (!bmiSend(&cmd, sizeof(cmd))) return -35;
+	if (!bmiSend(&cmd, sizeof(cmd))) return ERR(35);
 
 	u32 attempts;
 	u32 ready = 0;
 	for (attempts = 0; attempts < 2000 && !ready; attempts++) {
 		ready = readInternWord53(hostInterest + 0x58);
-		if (sdioError) return -36;
+		if (sdioError) return ERR(36);
 		wifiWait(0x2000);
 	}
 	logValue("Firmware start attempts : ", attempts);
 	logValue("Board init after start : ", ready);
-	if (!ready) return -37;
+	if (!ready) return ERR(37);
 
 	return 0;
 }
@@ -1630,19 +1637,19 @@ static int startFirmware(void) {
 	warmControllerInit();
 
 	cmd52Read(0, 0x04);
-	if (sdioError) return -20;
-	if (!(cmd52Read(0, 0x07) & 2)) return -21;
+	if (sdioError) return ERR(20);
+	if (!(cmd52Read(0, 0x07) & 2)) return ERR(21);
 	sdioMask16(SDIO_CARD_OPT, BIT(15), 0); // 4-bit
 
 	const u32 chipId = readInternWord53(0x000040EC);
-	if (sdioError) return -22;
+	if (sdioError) return ERR(22);
 	logValue("Chip ID : ", chipId);
 	const u32 hostInterest = (chipId == CHIP_ID_AR6002) ? AR6002_HOST_INTEREST_ADDRESS : AR601x_HOST_INTEREST_ADDRESS;
 
 	const u32 boardInit = readInternWord53(hostInterest + 0x58);
-	if (sdioError) return -23;
+	if (sdioError) return ERR(23);
 	logValue("Board init before reset : ", boardInit);
-	if (boardInit == 0) return -24;
+	if (boardInit == 0) return ERR(24);
 
 	const int restart = restartFirmware(hostInterest);
 	if (restart != 0) return restart;
@@ -1650,7 +1657,7 @@ static int startFirmware(void) {
 	const u32 boardData = readInternWord53(hostInterest + 0x54);
 	logValue("Board data : ", boardData);
 	logValue("EEPROM version : ", readInternWord53(boardData + 0x10));
-	if (sdioError) return -38;
+	if (sdioError) return ERR(38);
 
 	hostInterestAddr = hostInterest;
 	const int ret = htcHandshake();

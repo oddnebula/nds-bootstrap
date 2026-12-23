@@ -151,6 +151,7 @@ SECTIONS
 		__wifi_data_start = ABSOLUTE(.);
 		*twl_wifi*.o(.bss* COMMON)
 		*wm_bridge*.o(.bss* COMMON)
+		*wfc_slot*.o(.bss* COMMON)
 		. = ALIGN(4);
 		__wifi_data_end = ABSOLUTE(.);
 	} >wifi
