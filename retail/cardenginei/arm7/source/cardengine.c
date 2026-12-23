@@ -1276,8 +1276,23 @@ void fpsa_setTargetFrameCycles(fpsa_t* fpsa, u64 cycles)
 
 void fpsa_setTargetFpsFraction(fpsa_t* fpsa, u32 num, u32 den)
 {
-    u64 cycles = (((double)FPSA_SYS_CLOCK * den * (1 << 24)) / num) + 0.5;
-    fpsa_setTargetFrameCycles(fpsa, cycles);//((((u64)FPSA_SYS_CLOCK * (u64)den) << 24) + ((num + 1) >> 1)) / num);
+    // cycles = clock * den * 2^24 / num, rounded. Done a bit at a time, since the
+    // library's division code takes up a lot of space.
+    u64 rest = (((u64)FPSA_SYS_CLOCK * den) << 24) + (num >> 1);
+    u64 cycles = 0;
+    u32 part = 0;
+    for (int i = 0; i < 64; i++)
+    {
+        part = (part << 1) | (u32)(rest >> 63);
+        rest <<= 1;
+        cycles <<= 1;
+        if (part >= num)
+        {
+            part -= num;
+            cycles |= 1;
+        }
+    }
+    fpsa_setTargetFrameCycles(fpsa, cycles);
 }
 
 void fpsa_run(void) {
