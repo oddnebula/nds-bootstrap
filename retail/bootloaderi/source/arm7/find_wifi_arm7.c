@@ -1,6 +1,7 @@
 #include <stddef.h> // NULL
 #include "find.h"
 #include "debug_file.h"
+#include "wfc_slot.h"
 
 extern u32 newArm7binarySize;
 
@@ -114,4 +115,72 @@ u32* findWmRequestFuncTableOffset(const tNDSHeader* ndsHeader, u32* count) {
 
 	dbg_printf("\n");
 	return offset;
+}
+
+//
+// Flash dispatcher, ARM7 (NVRAM_ExecuteProcess)
+//
+// Games reach the DS connection settings through one function that calls the
+// flash read, write and erase functions. This finds those six calls. The read
+// functions only differ in the flash command they send, and the calls come in
+// the same order as the dispatcher's cases.
+//
+
+static const u32 nvramReadStart[8] = {
+	0xE92D4010, // push {r4, lr}
+	0xE24DD008, // sub sp, sp, #8
+	0xE3510001, // cmp r1, #1
+	0x3A00003E, // bcc end
+	0xE20038FF, // and r3, r0, #0xFF0000
+	0xE1A03823, // lsr r3, r3, #16
+	0xE1CD30B0, // strh r3, [sp]
+	0xE2003CFF, // and r3, r0, #0xFF00
+};
+
+static u32 armCallTarget(const u32* start, u32 i) {
+	if ((start[i] >> 24) != 0xEB) {
+		return 0xFFFFFFFF;
+	}
+	s32 offset = start[i] & 0xFFFFFF;
+	if (offset & 0x800000) {
+		offset -= 0x1000000;
+	}
+	return i + 2 + offset;
+}
+
+// calls gets the position of each call, in WFC_NVRAM_* order
+bool findNvramCalls(const u32* start, u32 size, u32 calls[WFC_NVRAM_COUNT]) {
+	const u32 len = size/sizeof(u32);
+
+	for (u32 f = 0; f + 0x45 < len; f++) {
+		bool match = true;
+		for (u32 i = 0; i < 8 && match; i++) {
+			match = (start[f+i] == nvramReadStart[i]);
+		}
+		if (!match) {
+			continue;
+		}
+
+		// The dispatcher calls read, fast read, page write, page program, page
+		// erase and sector erase, each function further back than the last
+		for (u32 i = 0; i < len; i++) {
+			if (armCallTarget(start, i) != f) {
+				continue;
+			}
+			u32 count = 0;
+			u32 last = f + 1;
+			for (u32 j = i; j < i + 0x60 && j < len && count < WFC_NVRAM_COUNT; j++) {
+				const u32 target = armCallTarget(start, j);
+				if (target < last && target + 0x200 > f && target > i) {
+					calls[count++] = j;
+					last = target;
+				}
+			}
+			if (count == WFC_NVRAM_COUNT) {
+				return true;
+			}
+		}
+	}
+
+	return false;
 }
