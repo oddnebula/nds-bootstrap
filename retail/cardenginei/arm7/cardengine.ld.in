@@ -7,6 +7,7 @@ OUTPUT_ARCH(arm)
 MEMORY {
 
 	vram	: ORIGIN = CARDENGINEI_ARM7_LOCATION, LENGTH = CARDENGINEI_ARM7_SIZE /* WRAM A */
+	wifi	: ORIGIN = TWL_WIFI_DATA_LOCATION, LENGTH = TWL_WIFI_DATA_SIZE /* Cleared by the bootloader, only there with TWL WiFi on */
 }
 
 __vram_start	=	ORIGIN(vram);
@@ -145,7 +146,16 @@ SECTIONS
 
 
 
-	.bss ALIGN(4) :
+	.wifi_bss (NOLOAD) :
+	{
+		__wifi_data_start = ABSOLUTE(.);
+		*twl_wifi*.o(.bss* COMMON)
+		*wm_bridge*.o(.bss* COMMON)
+		. = ALIGN(4);
+		__wifi_data_end = ABSOLUTE(.);
+	} >wifi
+
+	.bss : ALIGN(4)
 	{
 		__bss_start = ABSOLUTE(.);
 		__bss_start__ = ABSOLUTE(.);

@@ -364,6 +364,11 @@ patches:
 .word   0
 #endif
 .word reset
+#ifdef TWL_WIFI
+.word twlWifiEngineInfo
+#else
+.word 0
+#endif
 .pool
 @---------------------------------------------------------------------------------
 

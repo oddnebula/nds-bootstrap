@@ -32,6 +32,10 @@ const u8* twlWifiGetBssid(void);
 // with the last one.
 bool twlWifiSend(const u8* dst, const u8* data, u32 len);
 
+// The data has to stay there until this is false, or it's taken back
+bool twlWifiSending(void);
+void twlWifiCancelSend(void);
+
 // Provided by the caller. Runs inside twlWifiTick.
 void twlWifiReceived(const u8* dst, const u8* src, const u8* data, u32 len);
 

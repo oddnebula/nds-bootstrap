@@ -18,6 +18,7 @@ static void wifiWait(u32 cycles);
 static bool wifiWanted = false;
 #define wifiStopping() (!wifiWanted)
 
+#include "../../../bootloaderi/source/arm7/twl_wifi_wpa.c"
 #include "../../../bootloaderi/source/arm7/twl_wifi_probe.c"
 
 #define STACK_WORDS		384
@@ -30,7 +31,7 @@ static twlWifiProfile wifiProfile;
 static twlWifiStatus wifiStatus = TWL_WIFI_OFF;
 
 static u8 sendDst[6];
-static u8 sendData[TWL_WIFI_MAX_DATA];
+static const u8* sendData = NULL; // Still the caller's
 static u32 sendLen = 0;
 
 static u32 wifiStack[STACK_WORDS];
@@ -68,8 +69,8 @@ static void readSavedNetworks(void) {
 }
 
 static bool sendPending(void) {
-	if (!wmiBegin()) {
-		return false;
+	if (!wmiBegin() || sendLen == 0) {
+		return false; // Taken back while this waited
 	}
 	const u32 mac = HTC_HDR + 2;
 	txCopy(mac, sendDst, sizeof(sendDst));
@@ -79,9 +80,9 @@ static bool sendPending(void) {
 	txBuf[0] = wmiDataEndpoint;
 	txBuf[1] = HTC_FLAG_NEED_CREDIT_UPDATE;
 	htcCredits--;
-	const bool ok = htcSend(2 + 14 + sendLen);
+	const u32 len = sendLen;
 	sendLen = 0;
-	return ok;
+	return htcSend(2 + 14 + len);
 }
 
 static int wifiStayOnline(void) {
@@ -188,9 +189,17 @@ bool twlWifiSend(const u8* dst, const u8* data, u32 len) {
 		return false;
 	}
 	copyBytes(sendDst, dst, sizeof(sendDst));
-	copyBytes(sendData, data, len);
+	sendData = data;
 	sendLen = len;
 	return true;
+}
+
+bool twlWifiSending(void) {
+	return sendLen != 0;
+}
+
+void twlWifiCancelSend(void) {
+	sendLen = 0;
 }
 
 #endif // TWL_WIFI

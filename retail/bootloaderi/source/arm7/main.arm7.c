@@ -60,7 +60,7 @@
 #include "dmaTwl.h"
 #include "my_fat.h"
 #include "debug_file.h"
-#include "twl_wifi_probe.h"
+#include "twl_wifi_setup.h"
 #include "nds_header.h"
 #include "module_params.h"
 #include "decompress.h"
@@ -2241,8 +2241,8 @@ int arm7_main(void) {
 			NDSTouchscreenMode();
 			*(vu16*)0x4000500 = 0x807F;
 			if (!dsiModeConfirmed || !ROMsupportsDsiMode(&dsiHeaderTemp.ndshdr)) {
-				if (logging && !i2cBricked) {
-					twlWifiStartFirmware();	// Log only
+				if (!i2cBricked) {
+					twlWifiFindNetwork(ndsHeader, *(u32*)CARDENGINEI_ARM7_BUFFERED_LOCATION, logging);
 				}
 				REG_GPIO_WIFI |= BIT(8);	// Old NDS-Wifi mode
 			}
@@ -2396,6 +2396,13 @@ int arm7_main(void) {
 			errorOutput();
 		}
 		patchBinary((cardengineArm9*)ce9Location, ndsHeader, moduleParams);
+
+		if (!dsiModeConfirmed || !ROMsupportsDsiMode(ndsHeader)) {
+			extern u32 newArm7binarySize;
+			wfcSavedId savedId;
+			fileRead((char*)&savedId, &patchOffsetCacheFile, WFC_ID_FILE_OFFSET, sizeof(savedId));
+			twlWifiPatchGame((cardengineArm7*)ce7Location, ndsHeader, newArm7binarySize, &savedId);
+		}
 
 		buildRomMap(ndsHeader, moduleParams, laterSdk, usesCloneboot, ROMinRAM);
 

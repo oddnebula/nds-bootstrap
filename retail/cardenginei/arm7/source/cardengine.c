@@ -51,6 +51,7 @@
 #include "patch.h"
 #include "find.h"
 #include "hook.h"
+#include "wm_bridge.h"
 #endif
 
 // TWL soft-reset
@@ -458,6 +459,10 @@ static bool cardReadRAM(u8* dst, u32 src, u32 len/*, int romPartNo*/) {
 void reset(const bool downloadedSrl) {
 	register int i, reg;
 
+#ifdef TWL_WIFI
+	wmBridgeStop();
+#endif
+
 #ifndef TWLSDK
 	u32 resetParam = ((valueBits & isSdk5) ? RESET_PARAM_SDK5 : RESET_PARAM);
 	if (((valueBits & isDlp) && *(u32*)(NDS_HEADER_SDK5+0xC) == 0) || (valueBits & slowSoftReset) || (*(u32*)(resetParam+0xC) > 0 && (valueBits & isSdk5))) {
@@ -539,6 +544,9 @@ void reset(const bool downloadedSrl) {
 
 	#ifndef TWLSDK
 	if ((valueBits & isDlp) || currentSrlAddr != *(u32*)(resetParam+0xC) || downloadedSrl) {
+		#ifdef TWL_WIFI
+		wmBridgeDisable();
+		#endif
 		currentSrlAddr = *(u32*)(resetParam+0xC);
 		if ((valueBits & isDlp) || downloadedSrl) {
 			// ndmaCopyWordsAsynch(1, (u32*)0x022C0000, ndsHeader->arm7destination, ndsHeader->arm7binarySize);
@@ -1103,6 +1111,20 @@ void saveMainScreenSetting(void) {
 void saveMainScreenSettingIgm(void) {
 	fileWrite((char*)sharedAddr, &patchOffsetCacheFile, 0x1FC, sizeof(u32));
 }
+
+#ifdef TWL_WIFI
+static void saveWfcId(void) {
+	static wfcSavedId savedId;
+	static bool pending = false;
+
+	pending |= wfcSlotTakeId(&savedId);
+	if (pending && saveTimer == 0 && tryLockMutex(&saveMutex)) {
+		fileWrite((char*)&savedId, &patchOffsetCacheFile, WFC_ID_FILE_OFFSET, sizeof(savedId));
+		pending = false;
+		unlockMutex(&saveMutex);
+	}
+}
+#endif
 
 void loadInGameMenu(void) {
 	const u32 igmLocation = INGAME_MENU_LOCATION;
@@ -2098,6 +2120,13 @@ void myIrqHandlerVBlank(void) {
 
 	#ifndef TWLSDK
 	fpsa_run();
+	#endif
+
+	#ifdef TWL_WIFI
+	if (wmBridgeReady()) {
+		wmBridgeTick();
+		saveWfcId();
+	}
 	#endif
 
 	if (sharedAddr[0] == 0x524F5245) { // 'EROR'

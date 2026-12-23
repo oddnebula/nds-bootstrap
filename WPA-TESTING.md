@@ -48,7 +48,8 @@ Output: `retail/bin/nds-bootstrap-nightly.nds`.
 ## DSi-mode WiFi probe (driver step 1)
 
 `retail/bootloaderi/source/arm7/twl_wifi_probe.c`, called from `main.arm7.c` just before the switch to old NDS-WiFi
-mode, only when `LOGGING = 1`. It selects the Atheros chip, brings up SDIO with CMD5/CMD3/CMD7, enables function 1
+mode. With `LOGGING = 1` it always runs and also tests joining the network; otherwise it only looks for the saved
+network, and only if the game can use it. It selects the Atheros chip, brings up SDIO with CMD5/CMD3/CMD7, enables function 1
 and logs the SDIO revision, manufacturer ID, chip ID and the host-interest "firmware uploaded" word. Then it restores
 the GPIO, SCFG_WL and LED state. Based on DSiWifi (MIT, `dsiwifi_license.txt`), with timeouts on every wait.
 
@@ -71,8 +72,11 @@ Each step ends with something checkable in `NDSBTSRP.LOG` on hardware.
    network is added to scan results as an open one. The game must also see a valid connection: DS games won't
    continue without one of connection slots 1-3 filled, so reads of those settings get a virtual slot 1
    (`wfc_slot.c`) and the real flash is left alone.
-   All of this is behind `TWL_WIFI`, which isn't defined yet. Left to do: find room for the driver's buffers (code
-   and buffers are about 19 KB, and the engine has about 15 KB free), and have the bootloader patch the game,
-   pass on the saved network and call `wmBridgeTick` every VBlank.
+   At launch, `twl_wifi_setup.c` looks for the saved network, then points the game at the engine. It leaves the game
+   alone if the network isn't found or anything about the game isn't recognized. The driver's buffers go between the
+   game's copy of its wireless code and the cheat engine, at `TWL_WIFI_DATA_LOCATION`. That copy includes the
+   section's cleared data: in Wild World it ends at 0x037DA734, right before them. If the real slot 1 was never set
+   up, the WFC user ID the game makes is kept in its patch offset cache file.
+   Checked on a computer with the game's own wireless code. Not yet run on a console.
 7. **Wild World online**: DWC gets an IP and reaches the server (e.g. Wiimmfi), using the game's own TCP/IP stack
    on top of the replaced data path.

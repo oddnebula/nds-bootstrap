@@ -2,9 +2,9 @@
  * DSi-mode (Atheros) WiFi for DS games, ARM7
  *
  * Reuses the firmware the system left on the chip: soft resets it, restarts it,
- * then scans and joins the saved WPA2 network, to check all of that on real
- * hardware before the game starts. Everything is logged and nothing is kept, so
- * the game still uses the old NDS WiFi.
+ * then looks for a saved WPA2 network. With logging on it also joins it, to check
+ * all of that on real hardware before the game starts. twl_wifi_setup.c passes
+ * the network on to the in-game engine, which has its own copy of this driver.
  *
  * The SDIO controller setup is based on DSiWifi:
  *   Copyright (c) 2021 Max Thomas
@@ -27,7 +27,7 @@
 #include <nds/bios.h>
 #include <nds/arm7/i2c.h>
 #include <nds/arm7/serial.h>
-#include "twl_wifi_wpa.h"
+#include "../../include/twl_wifi_wpa.h"
 
 // This is also built into the in-game engine, which defines wifiWait to hand
 // control back to the game, and leaves out the logging
@@ -377,6 +377,7 @@ static void logValue(const char* name, u32 val) {
 #define logValue(name, val) ((void)(val))
 #endif
 
+#ifndef TWL_WIFI_ENGINE
 // Controller registers changed by the probe, in restore order
 static const u16 sdioSavedRegs[] = {
 	SDIO_IRQ32, SDIO_DATA16_CNT, 0x0FC, 0x0FE, SDIO_CARD_OPT, SDIO_PORT_SEL,
@@ -402,6 +403,7 @@ static void sdioRestore(const u16* saved, u32 savedIrqMask) {
 		sdioWrite16(sdioSavedRegs[i], saved[i]);
 	}
 }
+#endif
 
 // Reads the state of a chip the system already set up, in the order official
 // code does it: a register read at the slow identification clock decides if the
@@ -512,7 +514,11 @@ typedef struct {
 	u8 cfgIndex;
 } savedNetwork;
 
+#ifndef TWL_WIFI_ENGINE
 static savedNetwork savedNetworks[3];
+#else
+static savedNetwork savedNetworks[1];
+#endif
 static u32 savedCount = 0;
 
 // The saved network the scan found
@@ -1329,6 +1335,12 @@ static int wmiScan(void) {
 }
 
 #ifndef TWL_WIFI_ENGINE
+// What the caller gets, and whether to test joining the network
+static twlWifiProfile* foundProfile = NULL;
+static wmBridgeAp* foundAp = NULL;
+static bool testJoin = false;
+static bool networkUsable = false;
+
 // Checks the saved key against the saved password, and prefers the password. Only
 // logs whether things are present and whether they match, never the values.
 static void checkSavedKey(void) {
@@ -1349,7 +1361,7 @@ static void checkSavedKey(void) {
 
 	const bool passUsable = (passLen >= 8 && passLen <= 63);
 	logValue("Saved password usable : ", passUsable);
-	if (passUsable) {
+	if (passUsable && (testJoin || !keySet)) { // Takes a few seconds
 		wpaPassphraseToPmk(derived, pass, passLen, targetNetwork->ssid, targetNetwork->ssidLen);
 		const bool match = sameBytes(derived, targetNetwork->pmk, sizeof(derived));
 		logValue("Saved key matches password : ", match);
@@ -1361,6 +1373,22 @@ static void checkSavedKey(void) {
 	clearBytes(pass, sizeof(pass));
 	clearBytes(derived, sizeof(derived));
 }
+
+// False if the game couldn't use it
+static bool reportNetwork(void) {
+	u8 gameMac[6];
+	readFirmware(0x36, gameMac, sizeof(gameMac));
+	const bool sameMac = sameBytes(gameMac, selfMac, sizeof(gameMac));
+	logValue("Same MAC as the game's : ", sameMac);
+
+	const u32 channel = (targetMhz == 2484) ? 14 : (targetMhz - 2407)/5;
+	copyBytes(foundProfile->ssid, targetNetwork->ssid, sizeof(foundProfile->ssid));
+	foundProfile->ssidLen = targetNetwork->ssidLen;
+	copyBytes(foundProfile->pmk, targetNetwork->pmk, sizeof(foundProfile->pmk));
+	copyBytes(foundAp->bssid, targetBssid, sizeof(foundAp->bssid));
+	foundAp->channel = (channel <= 11) ? channel : 1; // Every game searches this one
+	return sameMac;
+}
 #endif
 
 #ifdef TWL_WIFI_ENGINE
@@ -1369,10 +1397,6 @@ static int wifiStayOnline(void);
 
 // Stops scanning and asks the firmware to join the network, as Calico does
 static int wmiJoin(void) {
-#ifndef TWL_WIFI_ENGINE
-	checkSavedKey();
-#endif
-
 	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_BSS_FILTER, 8)) return -62;
 	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_PROBED_SSID, 35)) return -63;
 
@@ -1531,6 +1555,12 @@ static int htcHandshake(void) {
 	if (scan != 0) return scan;
 	if (targetNetwork == NULL) return -79;
 
+#ifndef TWL_WIFI_ENGINE
+	checkSavedKey();
+	networkUsable = reportNetwork();
+	if (!testJoin) return 0;
+#endif
+
 	const int connect = wmiConnect();
 	logValue("Credits left : ", htcCredits);
 	return connect;
@@ -1634,7 +1664,12 @@ static int startFirmware(void) {
 }
 
 #ifndef TWL_WIFI_ENGINE
-void twlWifiStartFirmware(void) {
+bool twlWifiStartFirmware(bool join, twlWifiProfile* profile, wmBridgeAp* ap) {
+	foundProfile = profile;
+	foundAp = ap;
+	testJoin = join;
+	networkUsable = false;
+
 	dbg_printf("twlWifiStartFirmware:\n");
 
 	sdioError = false;
@@ -1663,5 +1698,6 @@ void twlWifiStartFirmware(void) {
 	logValue("First failed arg : ", sdioFirstErrArg);
 	logValue("First failed stat : ", sdioFirstErrStat);
 	dbg_printf("\n");
+	return ret == 0 && networkUsable;
 }
 #endif

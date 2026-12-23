@@ -138,7 +138,7 @@ static const u32 nvramReadStart[8] = {
 	0xE2003CFF, // and r3, r0, #0xFF00
 };
 
-static u32 armCallTarget(const u32* start, u32 i) {
+u32 armCallTarget(const u32* start, u32 i) {
 	if ((start[i] >> 24) != 0xEB) {
 		return 0xFFFFFFFF;
 	}
@@ -192,18 +192,25 @@ bool findNvramCalls(const u32* start, u32 size, u32 calls[WFC_NVRAM_COUNT]) {
 
 #define ARM_LDR_PC_VENEER	0xE51FF004 // ldr pc, [pc, #-4]
 
+static bool isAutoloadList(const u32* start, u32 i, u32 size, u32 ram) {
+	const u32 list = start[i];
+	const u32 end = start[i+1];
+	const u32 from = start[i+2];
+	return list >= ram && end > list && end <= ram + size && (end - list) % 12 == 0 && end - list <= 60 && from >= ram && from < list;
+}
+
 // The binary is copied to where it runs in up to a few sections, listed by the
 // startup code. Returns the running address of a position in it.
-static u32 arm7RunAddress(const u32* start, u32 size, u32 ram, u32 pos) {
+u32 arm7RunAddress(const u32* start, u32 size, u32 ram, u32 pos) {
 	const u32 file = ram + pos*sizeof(u32);
 
 	for (u32 i = 0; i + 2 < 0x200/sizeof(u32); i++) {
+		if (!isAutoloadList(start, i, size, ram)) {
+			continue;
+		}
 		const u32 list = start[i];
 		const u32 end = start[i+1];
 		u32 from = start[i+2];
-		if (list < ram || end <= list || end > ram + size || (end - list) % 12 != 0 || end - list > 60 || from < ram || from >= list) {
-			continue;
-		}
 		for (u32 entry = (list - ram)/4; entry < (end - ram)/4; entry += 3) {
 			if (file >= from && file < from + start[entry+1]) {
 				return start[entry] + (file - from);
@@ -212,6 +219,26 @@ static u32 arm7RunAddress(const u32* start, u32 size, u32 ram, u32 pos) {
 		}
 	}
 	return 0;
+}
+
+// How much a copy of the wireless code takes, with the section it follows. The
+// list has 3 words for each section: address, size, and size of its cleared data.
+u32 arm7WirelessCopySize(const u32* start, u32 size, u32 ram) {
+	u32 total = 0;
+
+	for (u32 i = 0; i + 2 < 0x200/sizeof(u32); i++) {
+		if (!isAutoloadList(start, i, size, ram)) {
+			continue;
+		}
+		for (u32 entry = (start[i] - ram)/4; entry < (start[i+1] - ram)/4; entry += 3) {
+			const u32 area = start[entry] >> 24;
+			if (area == 0x02 || area == 0x06) {
+				total += (start[entry+1] + start[entry+2] + 31) & ~31;
+			}
+		}
+		return total;
+	}
+	return 0xFFFFFF; // Unknown
 }
 
 static u32 veneerTarget(const u32* start, u32 len, u32 call) {

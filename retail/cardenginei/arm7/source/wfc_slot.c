@@ -20,44 +20,12 @@ typedef void (*nvramRead)(u32 addr, u32 len, u8* dst);
 typedef void (*nvramWrite)(u32 addr, u16 len, const u8* src);
 typedef void (*nvramErase)(u32 addr);
 
-wfcSlot wfcVirtualSlot;
+wfcSlot wfcVirtualSlot __attribute__((section(".data"))); // See setup in wm_bridge.c
 
-static u16 crc16(const u8* data, u32 len) {
-	u16 crc = 0;
-	while (len--) {
-		crc ^= *data++;
-		for (int i = 0; i < 8; i++) {
-			crc = (crc >> 1) ^ ((crc & 1) ? 0xA001 : 0);
-		}
-	}
-	return crc;
-}
+#define SAVE_FRAMES	60 // The game erases and writes in several steps
 
-void wfcSlotBuild(wfcSlot* slot, u32 flashAddr, const u8* real, const u8* ssid, u32 ssidLen) {
-	u8* data = slot->data;
-	const bool realSet = (crc16(real, WFC_SLOT_CRC) == (real[WFC_SLOT_CRC] | (real[WFC_SLOT_CRC+1] << 8)));
-
-	// No address, gateway or DNS means automatic
-	for (u32 i = 0; i < WFC_SLOT_SIZE; i++) {
-		data[i] = 0;
-	}
-	for (u32 i = 0; i < ssidLen && i < 32; i++) {
-		data[WFC_SLOT_SSID+i] = ssid[i];
-	}
-	data[WFC_SLOT_USED] = 1;
-	if (realSet) {
-		data[WFC_SLOT_USED] |= real[WFC_SLOT_USED] & 6;
-		// Friend codes belong to this ID, so it has to stay the same
-		for (u32 i = WFC_SLOT_USER_ID; i < WFC_SLOT_CRC; i++) {
-			data[i] = real[i];
-		}
-	}
-
-	const u16 crc = crc16(data, WFC_SLOT_CRC);
-	data[WFC_SLOT_CRC] = crc & 0xFF;
-	data[WFC_SLOT_CRC+1] = crc >> 8;
-	slot->flashAddr = flashAddr;
-}
+// The game calls these from ARM code, and there is no BLX on an ARM7
+#define HOOK	__attribute__((target("arm")))
 
 static bool overlaps(u32 addr, u32 len) {
 	const u32 slot = wfcVirtualSlot.flashAddr;
@@ -76,12 +44,12 @@ static void overlay(u32 addr, u32 len, u8* dst) {
 	}
 }
 
-void wfcReadHook(u32 addr, u32 len, u8* dst) {
+HOOK void wfcReadHook(u32 addr, u32 len, u8* dst) {
 	((nvramRead)wfcVirtualSlot.orig[WFC_NVRAM_READ])(addr, len, dst);
 	overlay(addr, len, dst);
 }
 
-void wfcFastReadHook(u32 addr, u32 len, u8* dst) {
+HOOK void wfcFastReadHook(u32 addr, u32 len, u8* dst) {
 	((nvramRead)wfcVirtualSlot.orig[WFC_NVRAM_FAST_READ])(addr, len, dst);
 	overlay(addr, len, dst);
 }
@@ -97,22 +65,23 @@ static bool capture(u32 addr, u32 len, const u8* src, bool program) {
 			wfcVirtualSlot.data[offset] = program ? (wfcVirtualSlot.data[offset] & src[i]) : src[i];
 		}
 	}
+	wfcVirtualSlot.changed = SAVE_FRAMES;
 	return true;
 }
 
-void wfcPageWriteHook(u32 addr, u16 len, const u8* src) {
+HOOK void wfcPageWriteHook(u32 addr, u16 len, const u8* src) {
 	if (!capture(addr, len, src, false)) {
 		((nvramWrite)wfcVirtualSlot.orig[WFC_NVRAM_PAGE_WRITE])(addr, len, src);
 	}
 }
 
-void wfcPageProgramHook(u32 addr, u16 len, const u8* src) {
+HOOK void wfcPageProgramHook(u32 addr, u16 len, const u8* src) {
 	if (!capture(addr, len, src, true)) {
 		((nvramWrite)wfcVirtualSlot.orig[WFC_NVRAM_PAGE_PROGRAM])(addr, len, src);
 	}
 }
 
-void wfcPageEraseHook(u32 addr) {
+HOOK void wfcPageEraseHook(u32 addr) {
 	if (overlaps(addr & ~(PAGE_SIZE-1), PAGE_SIZE)) {
 		for (u32 i = 0; i < WFC_SLOT_SIZE; i++) {
 			wfcVirtualSlot.data[i] = 0xFF;
@@ -123,10 +92,21 @@ void wfcPageEraseHook(u32 addr) {
 }
 
 // This would take the real slots with it, and no game needs it
-void wfcSectorEraseHook(u32 addr) {
+HOOK void wfcSectorEraseHook(u32 addr) {
 	if (!overlaps(addr & ~(SECTOR_SIZE-1), SECTOR_SIZE)) {
 		((nvramErase)wfcVirtualSlot.orig[WFC_NVRAM_SECTOR_ERASE])(addr);
 	}
+}
+
+bool wfcSlotTakeId(wfcSavedId* saved) {
+	if (wfcVirtualSlot.changed == 0 || --wfcVirtualSlot.changed != 0 || wfcVirtualSlot.data[WFC_SLOT_USED] == 0xFF) {
+		return false;
+	}
+	for (u32 i = 0; i < sizeof(saved->id); i++) {
+		saved->id[i] = wfcVirtualSlot.data[WFC_SLOT_USER_ID+i];
+	}
+	saved->magic = WFC_ID_MAGIC;
+	return true;
 }
 
 #endif // TWL_WIFI

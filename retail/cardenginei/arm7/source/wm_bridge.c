@@ -14,6 +14,8 @@
 #pragma GCC optimize("Os", "no-ipa-ra") // See twl_wifi_probe.c
 
 #include <stddef.h> // NULL
+#include <nds/system.h>
+#include <nds/bios.h>
 #include "wm_bridge.h"
 
 #define REG_GPIO_WIFI	*(vu16*)0x4004C04
@@ -64,16 +66,22 @@ typedef enum {
 	WAIT_SEND
 } waitKind;
 
-static wmBridgeGame game;
-static wmBridgeAp ap;
-static u8 ssid[32];
-static u32 ssidLen = 0;
+// Part of the engine's file, so it's 0 unless the bootloader set this up. The
+// rest is in memory that only gets cleared then.
+static wmBridgeSetup setup __attribute__((section(".data")));
+#define game	setup.game
+#define ap	setup.ap
+#define ssid	setup.profile.ssid
+#define ssidLen	setup.profile.ssidLen
+
+static bool started = false;
 
 static bool joined = false;
 static bool haveRadio = false;
 static volatile waitKind waiting = WAIT_NONE;
 static u32 waitFrames = 0;
 static bool waitOk = false;
+static bool sendStarted = false;
 static u8* waitRequest = NULL;
 
 static inline u16 get16(const u8* p) {
@@ -125,6 +133,7 @@ static bool waitFor(waitKind kind, u32 frames, u8* request) {
 	waitRequest = request;
 	waitFrames = frames;
 	waitOk = false;
+	sendStarted = false;
 	waiting = kind;
 	((receiveFunc)game.receiveMessage)(game.wmspW + WMSP_REPLY_QUEUE, &message, 1);
 	return waitOk;
@@ -170,9 +179,6 @@ static bool scanWantsUs(const u8* request) {
 	const u8* bssid = request + MSG_BODY;
 	const u32 wantedLen = get16(request + 22);
 
-	if (ssidLen == 0) {
-		return false;
-	}
 	if (!(bssid[0] & 1) && !same(bssid, ap.bssid, 6)) {
 		return false;
 	}
@@ -241,7 +247,7 @@ __attribute__((used)) static u8* wmBridgeRequest(u8* request) {
 		if (haveRadio) {
 			leave();
 		}
-		if (ssidLen == 0 || !same(request + 20 + 4, ap.bssid, 6)) {
+		if (!same(request + 20 + 4, ap.bssid, 6)) {
 			return toOldRadio(request);
 		}
 
@@ -301,7 +307,7 @@ __attribute__((used)) static u8* wmBridgeRequest(u8* request) {
 }
 
 // The game jumps here with an ldr to pc, which can't switch to Thumb on an ARM7
-__attribute__((naked, target("arm"))) void wmBridgeEntry(void) {
+__attribute__((naked, target("arm"))) static void wmBridgeEntry(void) {
 	__asm__ volatile(
 		"ldr r1, =wmBridgeRequest\n"
 		"bx r1\n"
@@ -333,6 +339,16 @@ static bool sendWaiting(void) {
 }
 
 void wmBridgeTick(void) {
+	if (!setup.ready) {
+		return;
+	}
+	if (!started) {
+		started = true;
+		twlWifiInit(&setup.profile);
+	}
+	if (waiting == WAIT_SEND && !sendStarted) {
+		sendStarted = sendWaiting();
+	}
 	twlWifiTick();
 	const twlWifiStatus status = twlWifiGetStatus();
 
@@ -354,9 +370,10 @@ void wmBridgeTick(void) {
 			}
 			break;
 		case WAIT_SEND:
-			if (sendWaiting()) {
+			if (sendStarted && !twlWifiSending()) {
 				answer(true);
 			} else if (--waitFrames == 0) {
+				twlWifiCancelSend(); // The packet is the game's again
 				answer(false);
 			}
 			break;
@@ -380,15 +397,44 @@ void wmBridgeTick(void) {
 	}
 }
 
-void wmBridgeInit(const wmBridgeGame* newGame, const twlWifiProfile* profile, const wmBridgeAp* newAp) {
-	game = *newGame;
-	ap = *newAp;
-	ssidLen = (profile->ssidLen <= 32) ? profile->ssidLen : 0;
-	copy(ssid, profile->ssid, sizeof(ssid));
+// The game is restarting, so its threads are gone. Leaves the network, waiting
+// for the chip, so the old radio is there again.
+void wmBridgeStop(void) {
+	if (!setup.ready || !started) {
+		return;
+	}
 	joined = false;
-	haveRadio = false;
 	waiting = WAIT_NONE;
-	twlWifiInit(profile);
+	twlWifiCancelSend();
+	twlWifiDisconnect();
+	for (int i = 0; i < LEAVE_FRAMES && twlWifiGetStatus() != TWL_WIFI_OFF; i++) {
+		while (REG_VCOUNT != 191) swiDelay(100);
+		while (REG_VCOUNT == 191) swiDelay(100);
+		twlWifiTick();
+	}
+	REG_GPIO_WIFI |= BIT(8);
+	haveRadio = false;
 }
+
+bool wmBridgeReady(void) {
+	return setup.ready;
+}
+
+// Another program was loaded, without the hooks and maybe over the driver's data
+void wmBridgeDisable(void) {
+	setup.ready = 0;
+}
+
+extern u8 __wifi_data_start[];
+extern u8 __wifi_data_end[];
+
+const twlWifiEngine twlWifiEngineInfo = {
+	(u32)wmBridgeEntry,
+	{(u32)wfcReadHook, (u32)wfcFastReadHook, (u32)wfcPageWriteHook, (u32)wfcPageProgramHook, (u32)wfcPageEraseHook, (u32)wfcSectorEraseHook},
+	&setup,
+	&wfcVirtualSlot,
+	(u32)__wifi_data_start,
+	(u32)__wifi_data_end
+};
 
 #endif // TWL_WIFI

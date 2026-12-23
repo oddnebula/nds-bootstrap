@@ -61,6 +61,7 @@ typedef struct cardengineArm7Patches {
     u32* j_twlGetPitchTable;
     u32* j_twlGetPitchTableThumb;
 	u32* reset;
+	const struct twlWifiEngine* twlWifi; // NULL if this engine doesn't have it. Not in the DSiWare engines.
 } cardengineArm7Patches;
 
 //

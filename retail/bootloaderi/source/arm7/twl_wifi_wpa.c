@@ -5,7 +5,7 @@
 
 #pragma GCC optimize("Os", "no-ipa-ra") // See twl_wifi_probe.c
 
-#include "twl_wifi_wpa.h"
+#include "../../include/twl_wifi_wpa.h"
 
 #define SHA1_BLOCK 64
 
@@ -136,6 +136,7 @@ void wpaHmacSha1(u8* out, const u8* key, u32 keyLen, const u8* data, u32 dataLen
 	sha1Final(&ctx, out);
 }
 
+#ifndef TWL_WIFI_ENGINE // The bootloader does this before the game starts
 // One PBKDF2 round: HMAC of the previous digest, with the key already absorbed
 static void hmacContinue(u8* digest, const sha1Ctx* inner, const sha1Ctx* outer, const u8* data, u32 dataLen) {
 	sha1Ctx ctx = *inner;
@@ -191,6 +192,7 @@ void wpaPassphraseToPmk(u8* pmk, const u8* pass, u32 passLen, const u8* ssid, u3
 		}
 	}
 }
+#endif
 
 void wpaPrf(u8* out, u32 outLen, const u8* key, u32 keyLen, u8* data, u32 dataLen) {
 	u8 temp[WPA_SHA1_LEN];

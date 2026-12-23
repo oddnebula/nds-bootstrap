@@ -11,6 +11,15 @@
 #define WFC_SLOT_USER_ID	0xF0
 #define WFC_SLOT_CRC		0xFE
 
+// If the real slot 1 was never set up, the user ID the game makes is kept in the
+// game's patch offset cache file
+#define WFC_ID_FILE_OFFSET	0x1E0
+#define WFC_ID_MAGIC		0x4957 // WI
+typedef struct {
+	u8 id[WFC_SLOT_CRC - WFC_SLOT_USER_ID];
+	u16 magic;
+} __attribute__((aligned(4))) wfcSavedId;
+
 // The game's own flash functions, and the calls to them in its flash dispatcher
 enum {
 	WFC_NVRAM_READ,
@@ -26,12 +35,17 @@ typedef struct {
 	u32 flashAddr;			// Where DS connection slot 1 is in flash, 0 = off
 	u32 orig[WFC_NVRAM_COUNT];	// The game's functions, at their running address
 	u8 data[WFC_SLOT_SIZE];		// What the game sees there
+	u32 changed;			// Frames until the user ID is saved, after a write
 } wfcSlot;
 
 extern wfcSlot wfcVirtualSlot;
 
-// Fills in the slot. real is what flash holds there now, for the WFC user ID.
-void wfcSlotBuild(wfcSlot* slot, u32 flashAddr, const u8* real, const u8* ssid, u32 ssidLen);
+// Fills in the slot, in the bootloader. real is what flash holds there now, for
+// the WFC user ID, and saved is the ID to use if that slot isn't set up.
+void wfcSlotBuild(wfcSlot* slot, u32 flashAddr, const u8* real, const wfcSavedId* saved, const u8* ssid, u32 ssidLen);
+
+// True once after the game changed the slot, with what to save
+bool wfcSlotTakeId(wfcSavedId* saved);
 
 void wfcReadHook(u32 addr, u32 len, u8* dst);
 void wfcFastReadHook(u32 addr, u32 len, u8* dst);
