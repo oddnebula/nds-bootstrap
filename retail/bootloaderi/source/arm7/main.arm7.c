@@ -2241,7 +2241,7 @@ int arm7_main(void) {
 			NDSTouchscreenMode();
 			*(vu16*)0x4000500 = 0x807F;
 			if (!dsiModeConfirmed || !ROMsupportsDsiMode(&dsiHeaderTemp.ndshdr)) {
-				if (!i2cBricked) {
+				if (!i2cBricked && !gameOnFlashcard && !saveOnFlashcard) { // The DLDI driver takes its memory
 					twlWifiFindNetwork(ndsHeader, *(u32*)CARDENGINEI_ARM7_BUFFERED_LOCATION, logging);
 				}
 				REG_GPIO_WIFI |= BIT(8);	// Old NDS-Wifi mode

@@ -73,15 +73,32 @@ Each step ends with something checkable in `NDSBTSRP.LOG` on hardware.
    continue without one of connection slots 1-3 filled, so reads of those settings get a virtual slot 1
    (`wfc_slot.c`) and the real flash is left alone.
    At launch, `twl_wifi_setup.c` looks for the saved network, then points the game at the engine. It leaves the game
-   alone if the network isn't found or anything about the game isn't recognized. The driver's buffers go between the
-   game's copy of its wireless code and the cheat engine, at `TWL_WIFI_DATA_LOCATION`. That copy includes the
-   section's cleared data: in Wild World it ends at 0x037DA734, right before them. If the real slot 1 was never set
-   up, the WFC user ID the game makes is kept in its patch offset cache file. Games clear every slot when the others
+   alone if the network isn't found or anything about the game isn't recognized. The driver's buffers are where the
+   DLDI driver goes when the game or save is on a flashcard (`TWL_WIFI_DATA_LOCATION`), so DSi-mode WiFi is off
+   then. If the real slot 1 was never set up, the WFC user ID the game makes is kept in its patch offset cache file. Games clear every slot when the others
    were never set up, so the network is put back a second after the last write. IP and DNS settings come from the saved
    network. If that has no DNS server set, the one in the real slot 1 is used.
-   Checked on a computer with the game's own wireless code. Not yet run on a console.
+   Checked on a computer with the wireless code of four games. Not yet run on a console.
 7. **Wild World online**: DWC gets an IP and reaches the server (e.g. Wiimmfi), using the game's own TCP/IP stack
    on top of the replaced data path.
    Checked on a computer: the game's own code joins, gets an address, passes the connection test and makes an account
-   on a simulated network, also with lost packets, a dropped connection and a wrong password. The login server was
-   plain HTTP there. HTTPS, friend login and a real server aren't checked, and none of this has run on a console yet.
+   on a simulated network, also with lost packets, a dropped connection and a wrong password. It also opens the town
+   to friends, over HTTPS, with the friend server and matchmaking. A real server isn't checked, and none of this has
+   run on a console yet.
+
+## Other games
+
+Nothing is looked up by game. `find_wifi_arm7.c` recognizes what the SDK's code does, in every SDK version checked:
+
+| Wireless code from | Launch, scan, connect, data, reset | Connection slot | Whole game online |
+|---|---|---|---|
+| Animal Crossing: Wild World (2005) | yes | yes | yes |
+| Pokémon Diamond (2006) | yes | yes | no |
+| Pokémon HeartGold (2009) | yes | yes | no |
+| Pokémon Mystery Dungeon: Explorers of Sky (2009) | yes | yes | no |
+
+These are computer tests. The last three use wireless code rebuilt from their decompilation projects, with stand-ins for
+some of the system functions, not a retail ROM.
+
+Not checked: games with a Thumb ARM7 binary, and DSi-enhanced games running in DS mode. If a game isn't recognized it is
+left as it was, and with `LOGGING = 1` the log says `DSi-mode WiFi for this game : 00000000`.

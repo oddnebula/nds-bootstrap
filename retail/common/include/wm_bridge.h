@@ -13,6 +13,7 @@ typedef struct {
 	u32 receiveMessage;
 	u32 allocFromHeap;
 	u32 freeToHeap;
+	u32 wlRequestStart[4]; // Its first two instructions, then a jump to the rest
 } wmBridgeGame;
 
 // The access point the bootloader's scan found for the saved network

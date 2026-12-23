@@ -30,21 +30,18 @@ static bool networkFound = false;
 static bool findGameWifi(const u32* arm7, u32 size, gameWifi* wifi) {
 	const u32 ram = (u32)arm7;
 
-	if (!findWmBridgeGame(arm7, size, ram, &wifi->game, &wifi->wlRequest) || !findNvramCalls(arm7, size, wifi->nvramCalls)) {
+	if (!findWmBridgeGame(arm7, size, ram, &wifi->game, &wifi->wlRequest) || !findNvramCalls(arm7, size, ram, wifi->nvramCalls)) {
 		return false;
 	}
 	for (u32 i = 0; i < WFC_NVRAM_COUNT; i++) {
 		const u32 call = wifi->nvramCalls[i];
 		wifi->nvramCallAddrs[i] = arm7RunAddress(arm7, size, ram, call);
-		wifi->nvramFuncAddrs[i] = arm7RunAddress(arm7, size, ram, armCallTarget(arm7, call));
+		wifi->nvramFuncAddrs[i] = armCallTarget(arm7, size, ram, call);
 		if (!wifi->nvramCallAddrs[i] || !wifi->nvramFuncAddrs[i]) {
 			return false;
 		}
 	}
-
-	// Later SDKs keep a copy of the wireless code, which patchVramWifiBinaryLoad
-	// moves to the same memory
-	return CARDENGINEI_ARM7_WRAM + arm7WirelessCopySize(arm7, size, ram) <= TWL_WIFI_DATA_LOCATION;
+	return true;
 }
 
 void twlWifiFindNetwork(const tNDSHeader* ndsHeader, u32 ce7Location, bool logging) {

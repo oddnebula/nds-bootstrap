@@ -54,6 +54,7 @@
 #define SEND_FRAMES		30
 #define SIGNAL			((60 - 25) << 2)
 
+typedef u8* (*requestFunc)(u8* request);
 typedef u32 (*sendFunc)(u32 queue, void* message, u32 flags);
 typedef u32 (*receiveFunc)(u32 queue, void** message, u32 flags);
 typedef void* (*allocFunc)(s32 id, s32 heap, u32 size);
@@ -118,15 +119,6 @@ static inline u8* replyOf(u8* request) {
 	return request + MSG_BODY + get16(request + MSG_LENGTH)*2;
 }
 
-// The start of WMSP_WlRequest is replaced, so do what was there and go on after it
-__attribute__((naked, noinline, target("arm"))) static u8* originalRequest(u8* request __attribute__((unused)), u32 resume __attribute__((unused))) {
-	__asm__ volatile(
-		"stmfd sp!, {lr}\n"
-		"sub sp, sp, #4\n"
-		"bx r1\n"
-	);
-}
-
 // Blocks this thread, not the game, until wmBridgeTick answers
 static bool waitFor(waitKind kind, u32 frames, u8* request) {
 	void* message;
@@ -155,7 +147,7 @@ static u8* toOldRadio(u8* request) {
 	if (haveRadio && !joined) {
 		leave(); // It's still being handed back
 	}
-	return originalRequest(request, game.wlRequest + 8);
+	return ((requestFunc)(u32)game.wlRequestStart)(request); // What was replaced, then the rest
 }
 
 static u8* newEvent(u16 code, u32 bodySize) {

@@ -141,8 +141,8 @@
 #define CHEAT_ENGINE_DSIWARE_LOCATION3             0x02F80C00
 #define CARDENGINEI_ARM7_LOCATION                  0x037E0400
 #define CARDENGINEI_ARM7_WRAM                      0x037C0000
-#define TWL_WIFI_DATA_LOCATION                     0x037DA740 // After the VRAM WiFi binary, before the cheat engine
-#define TWL_WIFI_DATA_SIZE                         0x18C0
+#define TWL_WIFI_DATA_LOCATION                     0x037F0000 // Same as the DLDI driver, TWL WiFi is off when there is one
+#define TWL_WIFI_DATA_SIZE                         0x2000
 #define CARDENGINEI_ARM7_LOCATION_DLDI             0x037F0000
 #define CARDENGINEI_ARM7_LOCATION_ALT              0x03020400
 #define CARDENGINEI_ARM7_LOCATION_ALT_DLDI         0x03030000

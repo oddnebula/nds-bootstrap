@@ -149,10 +149,9 @@ u32* findSdCardFuncsOffset(const tNDSHeader* ndsHeader);
 u32* findAutoPowerOffOffset(const tNDSHeader* ndsHeader);
 u32* findWmRequestFuncTable(const u32* start, u32 size, u32* count);
 u32* findWmRequestFuncTableOffset(const tNDSHeader* ndsHeader, u32* count);
-u32 armCallTarget(const u32* start, u32 i);
-bool findNvramCalls(const u32* start, u32 size, u32 calls[WFC_NVRAM_COUNT]);
+u32 armCallTarget(const u32* start, u32 size, u32 ram, u32 pos);
+bool findNvramCalls(const u32* start, u32 size, u32 ram, u32 calls[WFC_NVRAM_COUNT]);
 u32 arm7RunAddress(const u32* start, u32 size, u32 ram, u32 pos);
-u32 arm7WirelessCopySize(const u32* start, u32 size, u32 ram);
 bool findWmBridgeGame(const u32* start, u32 size, u32 ram, wmBridgeGame* game, u32* wlRequestPos);
 
 #endif // FIND_H

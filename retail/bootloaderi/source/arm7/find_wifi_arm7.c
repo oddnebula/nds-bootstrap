@@ -119,67 +119,166 @@ u32* findWmRequestFuncTableOffset(const tNDSHeader* ndsHeader, u32* count) {
 }
 
 //
-// Flash dispatcher, ARM7 (NVRAM_ExecuteProcess)
-//
-// Games reach the DS connection settings through one function that calls the
-// flash read, write and erase functions. This finds those six calls. The read
-// functions only differ in the flash command they send, and the calls come in
-// the same order as the dispatcher's cases.
+// Where the ARM7 binary runs
 //
 
-static const u32 nvramReadStart[8] = {
-	0xE92D4010, // push {r4, lr}
-	0xE24DD008, // sub sp, sp, #8
-	0xE3510001, // cmp r1, #1
-	0x3A00003E, // bcc end
-	0xE20038FF, // and r3, r0, #0xFF0000
-	0xE1A03823, // lsr r3, r3, #16
-	0xE1CD30B0, // strh r3, [sp]
-	0xE2003CFF, // and r3, r0, #0xFF00
-};
+#define ARM_LDR_PC_VENEER	0xE51FF004 // ldr pc, [pc, #-4]
 
-u32 armCallTarget(const u32* start, u32 i) {
-	if ((start[i] >> 24) != 0xEB) {
-		return 0xFFFFFFFF;
+static bool isAutoloadList(const u32* start, u32 i, u32 size, u32 ram) {
+	const u32 list = start[i];
+	const u32 end = start[i+1];
+	const u32 from = start[i+2];
+	if (list < ram || end <= list || end > ram + size || (list & 3) || (end - list) % 12 != 0 || end - list > 60 || from < ram || from >= list) {
+		return false;
 	}
-	s32 offset = start[i] & 0xFFFFFF;
+
+	// The sections are right before it
+	u32 total = 0;
+	for (u32 entry = (list - ram)/4; entry < (end - ram)/4; entry += 3) {
+		if (start[entry+1] > size) {
+			return false;
+		}
+		total += start[entry+1];
+	}
+	return total <= list - from;
+}
+
+// The binary is copied to where it runs in up to a few sections, listed by the
+// startup code. Returns the position of the pointers to that list, or 0.
+static u32 findAutoloadList(const u32* start, u32 size, u32 ram) {
+	for (u32 i = 1; i + 2 < 0x800/sizeof(u32); i++) {
+		if (isAutoloadList(start, i, size, ram)) {
+			return i;
+		}
+	}
+	return 0;
+}
+
+// Returns the running address of a position in the binary
+u32 arm7RunAddress(const u32* start, u32 size, u32 ram, u32 pos) {
+	const u32 file = ram + pos*sizeof(u32);
+	const u32 i = findAutoloadList(start, size, ram);
+	if (i == 0) {
+		return 0;
+	}
+
+	u32 from = start[i+2];
+	for (u32 entry = (start[i] - ram)/4; entry < (start[i+1] - ram)/4; entry += 3) {
+		if (file >= from && file < from + start[entry+1]) {
+			return start[entry] + (file - from);
+		}
+		from += start[entry+1];
+	}
+	return 0;
+}
+
+// The other way around. 0 if nothing in the binary runs there.
+static u32 arm7FilePosition(const u32* start, u32 size, u32 ram, u32 addr) {
+	const u32 i = findAutoloadList(start, size, ram);
+	if (i == 0) {
+		return 0;
+	}
+
+	u32 from = start[i+2];
+	for (u32 entry = (start[i] - ram)/4; entry < (start[i+1] - ram)/4; entry += 3) {
+		if (addr >= start[entry] && addr < start[entry] + start[entry+1]) {
+			return (from - ram + (addr - start[entry]))/sizeof(u32);
+		}
+		from += start[entry+1];
+	}
+	return 0;
+}
+
+// Where a bl or b goes, at its running address. Depending on the SDK, the code it
+// calls is in the same section, in another one within reach, or behind a veneer.
+u32 armCallTarget(const u32* start, u32 size, u32 ram, u32 pos) {
+	const u32 from = arm7RunAddress(start, size, ram, pos);
+	if (from == 0 || (start[pos] & 0x0E000000) != 0x0A000000) {
+		return 0;
+	}
+	s32 offset = start[pos] & 0xFFFFFF;
 	if (offset & 0x800000) {
 		offset -= 0x1000000;
 	}
-	return i + 2 + offset;
+	const u32 target = from + 8 + offset*4;
+	const u32 targetPos = arm7FilePosition(start, size, ram, target);
+	if (targetPos == 0) {
+		return 0;
+	}
+	return (start[targetPos] == ARM_LDR_PC_VENEER) ? start[targetPos+1] : target;
 }
 
+static inline bool isBl(u32 instr) {
+	return (instr >> 24) == 0xEB;
+}
+
+// The next bl in a few instructions from pos, or 0
+static u32 nextBl(const u32* start, u32 len, u32 pos, u32 count) {
+	for (; count > 0 && pos < len; pos++, count--) {
+		if (isBl(start[pos])) {
+			return pos;
+		}
+	}
+	return 0;
+}
+
+//
+// Flash dispatcher, ARM7 (NVRAM_ExecuteProcess)
+//
+// Games reach the DS connection settings through one function, with a jump table
+// for the commands 0x20 to 0x2D:
+//   sub   r0, r0, #0x20
+//   cmp   r0, #0xD
+//   addls pc, pc, r0, lsl #2
+//   b     default
+// Commands 0x23 to 0x28 each check the chip first, and then call the flash
+// function. This finds those six calls.
+//
+
 // calls gets the position of each call, in WFC_NVRAM_* order
-bool findNvramCalls(const u32* start, u32 size, u32 calls[WFC_NVRAM_COUNT]) {
+bool findNvramCalls(const u32* start, u32 size, u32 ram, u32 calls[WFC_NVRAM_COUNT]) {
 	const u32 len = size/sizeof(u32);
 
-	for (u32 f = 0; f + 0x45 < len; f++) {
-		bool match = true;
-		for (u32 i = 0; i < 8 && match; i++) {
-			match = (start[f+i] == nvramReadStart[i]);
+	for (u32 i = 1; i + 0x100 < len; i++) {
+		const u32 reg = start[i] & 0xF; // The same in all three
+		if ((start[i] & ~0xF) != 0x908FF100 || (start[i-1] & 0xFFF0FFFF) != 0xE350000D || ((start[i-1] >> 16) & 0xF) != reg) {
+			continue;
 		}
-		if (!match) {
+		bool fromCommand = false;
+		for (u32 j = 2; j < 6 && j <= i; j++) {
+			fromCommand |= ((start[i-j] & 0xFFF00FFF) == 0xE2400020);
+		}
+		if (!fromCommand) {
 			continue;
 		}
 
-		// The dispatcher calls read, fast read, page write, page program, page
-		// erase and sector erase, each function further back than the last
-		for (u32 i = 0; i < len; i++) {
-			if (armCallTarget(start, i) != f) {
-				continue;
+		u32 count = 0;
+		for (; count < WFC_NVRAM_COUNT; count++) {
+			const u32 entry = i + 2 + 3 + count;
+			if ((start[entry] >> 24) != 0xEA) {
+				break;
 			}
-			u32 count = 0;
-			u32 last = f + 1;
-			for (u32 j = i; j < i + 0x60 && j < len && count < WFC_NVRAM_COUNT; j++) {
-				const u32 target = armCallTarget(start, j);
-				if (target < last && target + 0x200 > f && target > i) {
-					calls[count++] = j;
-					last = target;
+			// The table and the cases are in one function
+			const u32 pos = entry + 2 + (start[entry] & 0xFFFFFF);
+			const u32 check = (pos < i + 0x100) ? nextBl(start, len, pos, 3) : 0;
+			if (check == 0) {
+				break;
+			}
+			// bne to where the function gets called
+			u32 call = 0;
+			for (u32 j = check + 1; j < check + 4; j++) {
+				if ((start[j] >> 24) == 0x1A) {
+					call = nextBl(start, len, j + 2 + (start[j] & 0xFFFFFF), 8);
+					break;
 				}
 			}
-			if (count == WFC_NVRAM_COUNT) {
-				return true;
+			if (call == 0 || armCallTarget(start, size, ram, call) == 0) {
+				break;
 			}
+			calls[count] = call;
+		}
+		if (count == WFC_NVRAM_COUNT) {
+			return true;
 		}
 	}
 
@@ -189,110 +288,118 @@ bool findNvramCalls(const u32* start, u32 size, u32 calls[WFC_NVRAM_COUNT]) {
 //
 // Wireless manager, ARM7: WMSP_WlRequest and the OS functions it needs
 //
+// It sends the request to the old radio's driver, waits for the reply, and stops
+// if the radio is broken. The end of it is the same in every SDK checked so far:
+//   ldrh  r0, [r1, #14]
+//   add   r0, r1, r0, lsl #1
+//   ldrh  r0, [r0, #20]
+//   cmp   r0, #14
+//
 
-#define ARM_LDR_PC_VENEER	0xE51FF004 // ldr pc, [pc, #-4]
-
-static bool isAutoloadList(const u32* start, u32 i, u32 size, u32 ram) {
-	const u32 list = start[i];
-	const u32 end = start[i+1];
-	const u32 from = start[i+2];
-	return list >= ram && end > list && end <= ram + size && (end - list) % 12 == 0 && end - list <= 60 && from >= ram && from < list;
+static u32 pcLiteral(const u32* start, u32 len, u32 pos) {
+	if ((start[pos] & 0xFFFFF000) != 0xE59F0000) { // ldr r0, [pc, #imm]
+		return 0;
+	}
+	const u32 lit = pos + 2 + (start[pos] & 0xFFF)/sizeof(u32);
+	return (lit < len) ? start[lit] : 0;
 }
 
-// The binary is copied to where it runs in up to a few sections, listed by the
-// startup code. Returns the running address of a position in it.
-u32 arm7RunAddress(const u32* start, u32 size, u32 ram, u32 pos) {
-	const u32 file = ram + pos*sizeof(u32);
+static bool findWlRequest(const u32* start, u32 size, u32 ram, wmBridgeGame* game, u32* wlRequestPos) {
+	const u32 len = size/sizeof(u32);
 
-	for (u32 i = 0; i + 2 < 0x200/sizeof(u32); i++) {
-		if (!isAutoloadList(start, i, size, ram)) {
+	for (u32 i = 12; i + 4 < len; i++) {
+		if (start[i] != 0xE1D100BE || start[i+1] != 0xE0810080 || start[i+2] != 0xE1D001B4 || start[i+3] != 0xE350000E) {
 			continue;
 		}
-		const u32 list = start[i];
-		const u32 end = start[i+1];
-		u32 from = start[i+2];
-		for (u32 entry = (list - ram)/4; entry < (end - ram)/4; entry += 3) {
-			if (file >= from && file < from + start[entry+1]) {
-				return start[entry] + (file - from);
-			}
-			from += start[entry+1];
+
+		u32 func = i - 1;
+		while (func > i - 12 && (start[func] & 0xFFFF4000) != 0xE92D4000) { // push {..., lr}
+			func--;
 		}
-	}
-	return 0;
-}
-
-// How much a copy of the wireless code takes, with the section it follows. The
-// list has 3 words for each section: address, size, and size of its cleared data.
-u32 arm7WirelessCopySize(const u32* start, u32 size, u32 ram) {
-	u32 total = 0;
-
-	for (u32 i = 0; i + 2 < 0x200/sizeof(u32); i++) {
-		if (!isAutoloadList(start, i, size, ram)) {
+		if ((start[func] & 0xFFFF4000) != 0xE92D4000) {
 			continue;
 		}
-		for (u32 entry = (start[i] - ram)/4; entry < (start[i+1] - ram)/4; entry += 3) {
-			const u32 area = start[entry] >> 24;
-			if (area == 0x02 || area == 0x06) {
-				total += (start[entry+1] + start[entry+2] + 31) & ~31;
+		// The first two instructions get moved, so they can't depend on where they are
+		if ((start[func+1] & 0xFFFFFF00) != 0xE24DD000 // sub sp, sp, #imm
+		 && (start[func+1] & 0xFFFF0FF0) != 0xE1A00000) { // mov rN, rM
+			continue;
+		}
+
+		const u32 send = nextBl(start, len, func, i - func);
+		const u32 receive = send ? nextBl(start, len, send + 1, i - send - 1) : 0;
+		if (receive == 0) {
+			continue;
+		}
+		u32 requestQueue = 0;
+		u32 replyQueue = 0;
+		for (u32 j = func; j < receive; j++) {
+			const u32 lit = pcLiteral(start, len, j);
+			if (lit != 0) {
+				*((j < send) ? &requestQueue : &replyQueue) = lit;
 			}
 		}
-		return total;
+		if (requestQueue == 0 || replyQueue != requestQueue + 0x58) {
+			continue;
+		}
+
+		game->wlRequest = arm7RunAddress(start, size, ram, func);
+		game->wmspW = requestQueue;
+		game->sendMessage = armCallTarget(start, size, ram, send);
+		game->receiveMessage = armCallTarget(start, size, ram, receive);
+		game->wlRequestStart[0] = start[func];
+		game->wlRequestStart[1] = start[func+1];
+		game->wlRequestStart[2] = ARM_LDR_PC_VENEER;
+		game->wlRequestStart[3] = game->wlRequest + 8;
+		*wlRequestPos = func;
+		return true;
 	}
-	return 0xFFFFFF; // Unknown
+	return false;
 }
 
-static u32 veneerTarget(const u32* start, u32 len, u32 call) {
-	const u32 veneer = armCallTarget(start, call);
-	return (veneer + 1 < len && start[veneer] == ARM_LDR_PC_VENEER) ? start[veneer+1] : 0;
+// The wireless manager's messages are from a heap kept in its work area. It frees
+// them in one place, and also makes one of 64 bytes itself:
+//   ldr   r0, [rN, #0x544]
+//   ldr   r1, [rN, #0x548]
+//   mov   r2, #64, or mov r2, rM to free
+//   bl    OS_AllocFromHeap or OS_FreeToHeap
+// The order of the first three differs.
+static void findHeapFunctions(const u32* start, u32 size, u32 ram, wmBridgeGame* game) {
+	const u32 len = size/sizeof(u32);
+	game->allocFromHeap = 0;
+	game->freeToHeap = 0;
+
+	for (u32 i = 4; i < len; i++) {
+		if (!isBl(start[i])) {
+			continue;
+		}
+		bool id = false;
+		bool heap = false;
+		bool alloc = false;
+		bool free = false;
+		for (u32 j = i - 4; j < i; j++) {
+			if (isBl(start[j])) {
+				id = heap = alloc = free = false;
+			}
+			id |= ((start[j] & 0xFFF0FFFF) == 0xE5900544);
+			heap |= ((start[j] & 0xFFF0FFFF) == 0xE5901548);
+			alloc |= (start[j] == 0xE3A02040);
+			free |= ((start[j] & 0xFFFFFFF0) == 0xE1A02000);
+		}
+		if (!id || !heap) {
+			continue;
+		}
+		if (alloc && !game->allocFromHeap) {
+			game->allocFromHeap = armCallTarget(start, size, ram, i);
+		} else if (free && !game->freeToHeap) {
+			game->freeToHeap = armCallTarget(start, size, ram, i);
+		}
+	}
 }
 
 bool findWmBridgeGame(const u32* start, u32 size, u32 ram, wmBridgeGame* game, u32* wlRequestPos) {
-	const u32 len = size/sizeof(u32);
-	bool found = false;
-
-	for (u32 i = 0; i + 32 < len && !found; i++) {
-		if (start[i] != 0xE92D4000 // stmfd sp!, {lr}
-		 || start[i+1] != 0xE24DD004 // sub sp, sp, #4
-		 || start[i+2] != 0xE1A01000 // mov r1, r0
-		 || start[i+3] != 0xE59F0064 // ldr r0, =wmspW
-		 || start[i+11] != 0xE1D100BE // ldrh r0, [r1, #14]
-		 || start[i+14] != 0xE350000E) { // cmp r0, #14
-			continue;
-		}
-		game->wlRequest = arm7RunAddress(start, size, ram, i);
-		game->wmspW = start[i+30];
-		game->sendMessage = veneerTarget(start, len, i+5);
-		game->receiveMessage = veneerTarget(start, len, i+9);
-		*wlRequestPos = i;
-		found = (start[i+31] == game->wmspW + 0x58);
-	}
-	if (!found) {
+	if (!findWlRequest(start, size, ram, game, wlRequestPos)) {
 		return false;
 	}
-
-	// OS_FreeToHeap comes right before OS_AllocFromHeap
-	game->allocFromHeap = 0;
-	game->freeToHeap = 0;
-	for (u32 i = 0; i + 3 < len; i++) {
-		if (start[i] != 0xE2870020 || start[i+1] != 0xE280001F || start[i+2] != 0xE3C0701F) { // Size, header, alignment
-			continue;
-		}
-		u32 func = i;
-		for (u32 back = 0; back < 2; back++) {
-			do {
-				func--;
-			} while (func > 0 && i - func < 0x40 && start[func] != 0xE92D40F0); // push {r4-r7, lr}
-			if (start[func] != 0xE92D40F0) {
-				return false;
-			}
-			if (back == 0) {
-				game->allocFromHeap = arm7RunAddress(start, size, ram, func);
-			} else {
-				game->freeToHeap = arm7RunAddress(start, size, ram, func);
-			}
-		}
-		break;
-	}
-
+	findHeapFunctions(start, size, ram, game);
 	return game->wlRequest && game->sendMessage && game->receiveMessage && game->allocFromHeap && game->freeToHeap;
 }
