@@ -65,11 +65,14 @@ Each step ends with something checkable in `NDSBTSRP.LOG` on hardware.
 5. **Connect, WPA2**: load the network from DSi connection slots 4–6. Then PMK from passphrase (PBKDF2-SHA1),
    EAPOL four-way handshake (PRF, MIC, AES key unwrap of the GTK) and installing the keys with WMI. The chip does
    CCMP itself. The crypto can be checked against the IEEE 802.11i test vectors on a computer.
-6. **Run during the game**: move the driver from the bootloader into the in-game ARM7 engine (memory budget),
-   keep the chip in DSi mode, and replace the WM request table entries (0x0C connect, 0x0D disconnect, 0x26 scan,
-   0x11–0x13 data) with handlers that talk WMI and answer the game the way the original handlers did.
-   The game must also see a valid connection: DS games won't continue without one of connection slots 1-3 filled.
-   Plan: when the game reads those settings from flash, answer with a virtual slot 1 built from the saved system
-   connection, leaving the real flash alone, and report that network in the replaced scan results.
+6. **Run during the game**: the driver (`twl_wifi.c`) runs a frame at a time in the in-game ARM7 engine. It joins the
+   game at `WMSP_WlRequest`, the one function that sends commands to the old radio's driver (`wm_bridge.c`), so the
+   game's own wireless manager keeps its callbacks and state, and local wireless still uses the old radio. The saved
+   network is added to scan results as an open one. The game must also see a valid connection: DS games won't
+   continue without one of connection slots 1-3 filled, so reads of those settings get a virtual slot 1
+   (`wfc_slot.c`) and the real flash is left alone.
+   All of this is behind `TWL_WIFI`, which isn't defined yet. Left to do: find room for the driver's buffers (code
+   and buffers are about 19 KB, and the engine has about 15 KB free), and have the bootloader patch the game,
+   pass on the saved network and call `wmBridgeTick` every VBlank.
 7. **Wild World online**: DWC gets an IP and reaches the server (e.g. Wiimmfi), using the game's own TCP/IP stack
    on top of the replaced data path.

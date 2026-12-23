@@ -36,6 +36,7 @@
 #include "twl_wifi_probe.h"
 
 #define wifiWait swiDelay
+#define wifiStopping() false
 #define HTC_POLL_TRIES		200
 #define HTC_MAX_SEND		256
 #define WIFI_CLOCK		0x40 // HCLK/256
@@ -1270,7 +1271,7 @@ static bool wmiPump(void) {
 
 static bool wmiWaitFor(const bool* flag, int silentLimit) {
 	int silent = 0;
-	for (int i = 0; i < 2000 && !*flag && !wifiDisconnected && silent < silentLimit; i++) {
+	for (int i = 0; i < 2000 && !*flag && !wifiDisconnected && !wifiStopping() && silent < silentLimit; i++) {
 		if (wmiPump()) {
 			silent = 0;
 		} else if (sdioError) {

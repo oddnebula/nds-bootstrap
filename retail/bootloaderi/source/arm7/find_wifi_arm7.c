@@ -2,6 +2,7 @@
 #include "find.h"
 #include "debug_file.h"
 #include "wfc_slot.h"
+#include "wm_bridge.h"
 
 extern u32 newArm7binarySize;
 
@@ -183,4 +184,88 @@ bool findNvramCalls(const u32* start, u32 size, u32 calls[WFC_NVRAM_COUNT]) {
 	}
 
 	return false;
+}
+
+//
+// Wireless manager, ARM7: WMSP_WlRequest and the OS functions it needs
+//
+
+#define ARM_LDR_PC_VENEER	0xE51FF004 // ldr pc, [pc, #-4]
+
+// The binary is copied to where it runs in up to a few sections, listed by the
+// startup code. Returns the running address of a position in it.
+static u32 arm7RunAddress(const u32* start, u32 size, u32 ram, u32 pos) {
+	const u32 file = ram + pos*sizeof(u32);
+
+	for (u32 i = 0; i + 2 < 0x200/sizeof(u32); i++) {
+		const u32 list = start[i];
+		const u32 end = start[i+1];
+		u32 from = start[i+2];
+		if (list < ram || end <= list || end > ram + size || (end - list) % 12 != 0 || end - list > 60 || from < ram || from >= list) {
+			continue;
+		}
+		for (u32 entry = (list - ram)/4; entry < (end - ram)/4; entry += 3) {
+			if (file >= from && file < from + start[entry+1]) {
+				return start[entry] + (file - from);
+			}
+			from += start[entry+1];
+		}
+	}
+	return 0;
+}
+
+static u32 veneerTarget(const u32* start, u32 len, u32 call) {
+	const u32 veneer = armCallTarget(start, call);
+	return (veneer + 1 < len && start[veneer] == ARM_LDR_PC_VENEER) ? start[veneer+1] : 0;
+}
+
+bool findWmBridgeGame(const u32* start, u32 size, u32 ram, wmBridgeGame* game, u32* wlRequestPos) {
+	const u32 len = size/sizeof(u32);
+	bool found = false;
+
+	for (u32 i = 0; i + 32 < len && !found; i++) {
+		if (start[i] != 0xE92D4000 // stmfd sp!, {lr}
+		 || start[i+1] != 0xE24DD004 // sub sp, sp, #4
+		 || start[i+2] != 0xE1A01000 // mov r1, r0
+		 || start[i+3] != 0xE59F0064 // ldr r0, =wmspW
+		 || start[i+11] != 0xE1D100BE // ldrh r0, [r1, #14]
+		 || start[i+14] != 0xE350000E) { // cmp r0, #14
+			continue;
+		}
+		game->wlRequest = arm7RunAddress(start, size, ram, i);
+		game->wmspW = start[i+30];
+		game->sendMessage = veneerTarget(start, len, i+5);
+		game->receiveMessage = veneerTarget(start, len, i+9);
+		*wlRequestPos = i;
+		found = (start[i+31] == game->wmspW + 0x58);
+	}
+	if (!found) {
+		return false;
+	}
+
+	// OS_FreeToHeap comes right before OS_AllocFromHeap
+	game->allocFromHeap = 0;
+	game->freeToHeap = 0;
+	for (u32 i = 0; i + 3 < len; i++) {
+		if (start[i] != 0xE2870020 || start[i+1] != 0xE280001F || start[i+2] != 0xE3C0701F) { // Size, header, alignment
+			continue;
+		}
+		u32 func = i;
+		for (u32 back = 0; back < 2; back++) {
+			do {
+				func--;
+			} while (func > 0 && i - func < 0x40 && start[func] != 0xE92D40F0); // push {r4-r7, lr}
+			if (start[func] != 0xE92D40F0) {
+				return false;
+			}
+			if (back == 0) {
+				game->allocFromHeap = arm7RunAddress(start, size, ram, func);
+			} else {
+				game->freeToHeap = arm7RunAddress(start, size, ram, func);
+			}
+		}
+		break;
+	}
+
+	return game->wlRequest && game->sendMessage && game->receiveMessage && game->allocFromHeap && game->freeToHeap;
 }

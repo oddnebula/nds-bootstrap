@@ -15,6 +15,8 @@
 #define WIFI_CLOCK		0x01 // HCLK/4
 
 static void wifiWait(u32 cycles);
+static bool wifiWanted = false;
+#define wifiStopping() (!wifiWanted)
 
 #include "../../../bootloaderi/source/arm7/twl_wifi_probe.c"
 
@@ -26,7 +28,6 @@ static void wifiWait(u32 cycles);
 
 static twlWifiProfile wifiProfile;
 static twlWifiStatus wifiStatus = TWL_WIFI_OFF;
-static bool wifiWanted = false;
 
 static u8 sendDst[6];
 static u8 sendData[TWL_WIFI_MAX_DATA];
