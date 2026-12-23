@@ -94,10 +94,11 @@ Nothing is looked up by game. `find_wifi_arm7.c` recognizes what the SDK's code 
 |---|---|---|---|
 | Animal Crossing: Wild World (2005) | yes | yes | yes |
 | Pokémon Diamond (2006) | yes | yes | no |
+| Sonic Rush Adventure (2007) | yes | yes | no |
 | Pokémon HeartGold (2009) | yes | yes | no |
 | Pokémon Mystery Dungeon: Explorers of Sky (2009) | yes | yes | no |
 
-These are computer tests. The last three use wireless code rebuilt from their decompilation projects, with stand-ins for
+These are computer tests. The last four use wireless code rebuilt from their decompilation projects, with stand-ins for
 some of the system functions, not a retail ROM.
 
 Not checked: games with a Thumb ARM7 binary, and DSi-enhanced games running in DS mode. If a game isn't recognized it is
