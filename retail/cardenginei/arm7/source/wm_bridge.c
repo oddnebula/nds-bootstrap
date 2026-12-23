@@ -49,6 +49,9 @@
 
 #define DESC_SIZE		64
 #define FRAME_HDR		44
+#define LLC_SIZE		8
+#define IP_UDP			17
+#define DHCP_CLIENT_PORT	68
 #define JOIN_FRAMES		900
 #define LEAVE_FRAMES		300
 #define SEND_FRAMES		30
@@ -84,6 +87,11 @@ static u32 waitFrames = 0;
 static bool waitOk = false;
 static bool sendStarted = false;
 static u8* waitRequest = NULL;
+
+static u8 gameIp[4]; // From what the game sends
+static bool hasIp = false;
+
+wmBridgeStats wmBridgeCounts;
 
 static inline u16 get16(const u8* p) {
 	return p[0] | (p[1] << 8);
@@ -163,6 +171,7 @@ static u8* newEvent(u16 code, u32 bodySize) {
 // The game frees it afterwards
 static void postEvent(u8* message) {
 	if (!((sendFunc)game.sendMessage)(game.wmspW + WMSP_EVENT_QUEUE, message, 0)) {
+		wmBridgeCounts.noRoom++;
 		((freeFunc)game.freeToHeap)(*(s32*)(game.wmspW + WMSP_HEAP_ID), *(s32*)(game.wmspW + WMSP_HEAP), message);
 	}
 }
@@ -246,6 +255,11 @@ __attribute__((used)) static u8* wmBridgeRequest(u8* request) {
 		haveRadio = true;
 		twlWifiConnect();
 		joined = waitFor(WAIT_JOIN, JOIN_FRAMES, request);
+		if (joined) {
+			wmBridgeCounts.joins++;
+		} else {
+			wmBridgeCounts.failedJoins++;
+		}
 		if (!joined) {
 			leave();
 		}
@@ -307,12 +321,36 @@ __attribute__((naked, target("arm"))) static void wmBridgeEntry(void) {
 	);
 }
 
+// Networks can have a lot of traffic meant for everyone. The old radio left most of
+// it out, and the game's few buffers fill up with it, losing what the game waits for.
+static bool gameWants(const u8* dst, const u8* data, u32 len) {
+	if (!(dst[0] & 1)) {
+		return true;
+	}
+	if (dst[0] != 0xFF || len < LLC_SIZE + 28 || data[6] != 0x08) {
+		return false;
+	}
+	const u8* ip = data + LLC_SIZE;
+	if (data[7] == 0x06) { // ARP
+		return hasIp && same(ip + 24, gameIp, 4);
+	}
+	// Only the answer to a request for an address
+	const u32 port = (ip[0] & 15)*4 + 2;
+	return data[7] == 0x00 && ip[9] == IP_UDP && LLC_SIZE + port + 2 <= len && ip[port] == 0 && ip[port+1] == DHCP_CLIENT_PORT;
+}
+
 void twlWifiReceived(const u8* dst, const u8* src, const u8* data, u32 len) {
 	if (!joined || len > TWL_WIFI_MAX_DATA) {
 		return;
 	}
+	wmBridgeCounts.received++;
+	if (!gameWants(dst, data, len)) {
+		return;
+	}
+	wmBridgeCounts.passedOn++;
 	u8* message = newEvent(WL_IND_DATA, FRAME_HDR + len);
 	if (!message) {
+		wmBridgeCounts.noRoom++;
 		return;
 	}
 	u8* frame = message + MSG_BODY;
@@ -327,7 +365,13 @@ void twlWifiReceived(const u8* dst, const u8* src, const u8* data, u32 len) {
 
 static bool sendWaiting(void) {
 	const u8* frame = waitRequest + MSG_BODY;
-	return twlWifiSend(frame + 24, *(const u8* const*)(frame + 44), get16(frame + 6));
+	const u8* data = *(const u8* const*)(frame + 44);
+	const u32 len = get16(frame + 6);
+	if (len >= LLC_SIZE + 20 && data[6] == 0x08 && data[7] == 0x00) {
+		copy(gameIp, data + LLC_SIZE + 12, 4);
+		hasIp = (gameIp[0] != 0);
+	}
+	return twlWifiSend(frame + 24, data, len);
 }
 
 void wmBridgeTick(void) {
@@ -358,13 +402,16 @@ void wmBridgeTick(void) {
 			if (status == TWL_WIFI_OFF || --waitFrames == 0) {
 				REG_GPIO_WIFI |= BIT(8); // Back to the old radio
 				haveRadio = false;
+				wmBridgeCounts.changed = true;
 				answer(true);
 			}
 			break;
 		case WAIT_SEND:
 			if (sendStarted && !twlWifiSending()) {
+				wmBridgeCounts.sent++;
 				answer(true);
 			} else if (--waitFrames == 0) {
+				wmBridgeCounts.notSent++;
 				twlWifiCancelSend(); // The packet is the game's again
 				answer(false);
 			}
@@ -376,6 +423,7 @@ void wmBridgeTick(void) {
 		u8* message = newEvent(WL_IND_DEAUTH, 8);
 		if (message) {
 			joined = false;
+			wmBridgeCounts.drops++;
 			twlWifiDisconnect();
 			copy(message + MSG_BODY, ap.bssid, 6);
 			put16(message + MSG_BODY + 6, 1);

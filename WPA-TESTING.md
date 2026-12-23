@@ -89,6 +89,12 @@ Each step ends with something checkable in `NDSBTSRP.LOG` on hardware.
    to friends, over HTTPS, with the friend server and matchmaking. A real server isn't checked, and none of this has
    run on a console yet.
 
+   On a 3DS the game gets online in its connection test (December 2026). On a network with a lot of multicast and
+   broadcast traffic it could lose the router's DHCP answer, which it reports as error 52000, so `wm_bridge.c` leaves
+   out what no DS game uses. After leaving the network, eight 16-bit counters are saved at `0x1D0` in the game's patch
+   offset cache file: joins, failed joins, drops by the router, packets sent, not sent, received, passed on to the
+   game, and no room in the game.
+
 ## Other games
 
 Nothing is looked up by game. `find_wifi_arm7.c` recognizes what the SDK's code does, in every SDK version checked:

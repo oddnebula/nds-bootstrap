@@ -1123,6 +1123,11 @@ static void saveWfcId(void) {
 		pending = false;
 		unlockMutex(&saveMutex);
 	}
+	if (wmBridgeCounts.changed && saveTimer == 0 && tryLockMutex(&saveMutex)) {
+		fileWrite((char*)&wmBridgeCounts, &patchOffsetCacheFile, WM_BRIDGE_STATS_FILE_OFFSET, 16);
+		wmBridgeCounts.changed = false;
+		unlockMutex(&saveMutex);
+	}
 }
 #endif
 

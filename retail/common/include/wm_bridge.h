@@ -40,6 +40,23 @@ typedef struct twlWifiEngine {
 	u32 dataEnd;
 } twlWifiEngine;
 
+// Saved in the game's patch offset cache file after leaving the network, to find
+// out what went wrong. They keep counting until the game is closed.
+#define WM_BRIDGE_STATS_FILE_OFFSET	0x1D0
+typedef struct {
+	u16 joins;
+	u16 failedJoins;
+	u16 drops; // By the router
+	u16 sent;
+	u16 notSent;
+	u16 received;
+	u16 passedOn; // To the game, without what it has no use for
+	u16 noRoom; // The game couldn't take it
+	bool changed; // Not saved
+} wmBridgeStats;
+
+extern wmBridgeStats wmBridgeCounts;
+
 void wmBridgeTick(void); // Once a frame
 void wmBridgeStop(void); // Before the game restarts
 void wmBridgeDisable(void); // After wmBridgeStop, if something else gets loaded
