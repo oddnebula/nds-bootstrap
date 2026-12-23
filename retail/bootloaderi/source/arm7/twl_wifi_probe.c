@@ -15,7 +15,10 @@
  *   Distributed under the Zope Public License 2.1.
  */
 
-#pragma GCC optimize("Os")
+// GCC's interprocedural register allocation miscompiles Thumb-1 callers here: a
+// callee returns with "pop {r1}; bx r1", but its caller still expects its own r1.
+// It fed garbage into the WPA2 key derivation, so it has to stay off.
+#pragma GCC optimize("Os", "no-ipa-ra")
 
 
 #include <stddef.h> // NULL
@@ -58,6 +61,8 @@
 #define STAT0_CMDRESPEND	0x0001
 #define STAT0_DATAEND		0x0004
 #define SDIO_BLOCK		128
+#define IRQ32_FIFO_FULL		0x0200 // Not empty yet
+#define IRQ32_FIFO_CLEAR	0x0400
 #define STAT1_RXRDY		0x0100
 #define STAT1_TXRQ		0x0200
 #define STAT1_CMD_BUSY		0x4000
@@ -114,7 +119,9 @@ static void sdioControllerInit(void) {
 	sdioWrite16(SDIO_DATA32_BLK_CNT, 1);
 	sdioMask16(SDIO_RESET, 3, 0);
 	sdioMask16(SDIO_RESET, 0, 3);
-	*(vu32*)(SDIO_BASE + SDIO_IRQ_MASK) = 0xFFFFFFFF; // Disable all interrupts
+	// 32-bit writes to this controller's registers can corrupt them
+	sdioWrite16(SDIO_IRQ_MASK, 0xFFFF); // Disable all interrupts
+	sdioWrite16(SDIO_IRQ_MASK+2, 0xFFFF);
 	sdioMask16(0x0FC, 0, 0x00DB);
 	sdioMask16(0x0FE, 0, 0x00DB);
 	sdioMask16(SDIO_PORT_SEL, 3, 0);
@@ -261,6 +268,7 @@ static bool cmd53WriteBlocks(u32 addr, const u32* data, u32 blocks) {
 	sdioWrite16(SDIO_DATA16_BLK_CNT, blocks);
 	sdioWrite16(SDIO_DATA32_BLK_LEN, SDIO_BLOCK);
 	sdioWrite16(SDIO_DATA32_BLK_CNT, blocks);
+	sdioMask16(SDIO_IRQ32, 0, IRQ32_FIFO_CLEAR);
 	sdioWrite16(SDIO_CMD, cmd);
 
 	u32 sent = 0;
@@ -271,7 +279,9 @@ static bool cmd53WriteBlocks(u32 addr, const u32* data, u32 blocks) {
 		if (stat1 & STAT1_ERR) {
 			break;
 		}
-		if (sent < blocks && (stat1 & STAT1_TXRQ)) {
+		// The controller can ask for the next block while the FIFO still holds
+		// the last one, so only an empty FIFO makes room for more
+		if (sent < blocks && (sent != 0 || (stat1 & STAT1_TXRQ)) && !(sdioRead16(SDIO_IRQ32) & IRQ32_FIFO_FULL)) {
 			sdioMask16(SDIO_IRQ_STAT1, STAT1_TXRQ, 0);
 			for (u32 w = 0; w < SDIO_BLOCK/sizeof(u32); w++) {
 				*(vu32*)(SDIO_BASE + SDIO_DATA32_FIFO) = *data++;
@@ -371,7 +381,8 @@ static void sdioRestore(const u16* saved, u32 savedIrqMask) {
 	sdioMask16(SDIO_CLK_CNT, 0x100, 0); // Stop the clock
 	sdioWrite16(SDIO_IRQ_STAT0, 0);
 	sdioWrite16(SDIO_IRQ_STAT1, 0);
-	*(vu32*)(SDIO_BASE + SDIO_IRQ_MASK) = savedIrqMask;
+	sdioWrite16(SDIO_IRQ_MASK, savedIrqMask & 0xFFFF);
+	sdioWrite16(SDIO_IRQ_MASK+2, savedIrqMask >> 16);
 	for (u32 i = 0; i < SDIO_SAVED_COUNT; i++) {
 		sdioWrite16(sdioSavedRegs[i], saved[i]);
 	}
@@ -883,6 +894,9 @@ static void handleConnected(void) {
 	const u32 requestPos = WMI_BODY + 19 + beaconLen;
 	const u32 end = requestPos + requestLen;
 
+	// The keys are bound to the BSSID. The router may send from another address.
+	copyBytes(apMac, htcBuf + WMI_BODY + 2, sizeof(apMac));
+
 	assocIeLen = 0;
 	for (u32 ie = requestPos + 4; requestLen >= 4 && ie + 2 <= end; ie += 2 + htcBuf[ie+1]) {
 		const u32 len = 2 + htcBuf[ie+1];
@@ -1027,6 +1041,13 @@ static void wpaHandleMessage3(u32 key, u16 info, u32 dataLen) {
 		return;
 	}
 
+	// The router missed our reply. Answer again, but never install the same keys
+	// twice, since that would reset their packet counters.
+	if (wpaComplete) {
+		logValue("Handshake 3 of 4 again, send : ", wpaSendKey(info, NULL, NULL, 0));
+		return;
+	}
+
 	gtkLen = 0;
 	for (u32 pos = 0; pos + 2 <= dataLen; pos += 2 + keyData[pos+1]) {
 		const u32 len = keyData[pos+1];
@@ -1117,7 +1138,7 @@ static void wpaHandleData(void) {
 		verifiedReplaySet = true;
 	}
 	copyBytes(eapolReplay, replay, sizeof(eapolReplay));
-	copyBytes(apMac, htcBuf + source, sizeof(apMac));
+	logValue("EAPOL from the BSSID : ", sameBytes(apMac, htcBuf + source, sizeof(apMac)));
 
 	if (dataLen && (info & EAPOL_INFO_ENCRYPTED)) {
 		if (dataLen < 16 || (dataLen & 7) || dataLen - 8 > sizeof(keyData)) {

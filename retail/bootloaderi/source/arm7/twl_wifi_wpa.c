@@ -3,7 +3,7 @@
  * key unwrap. Written for small size, not speed; only the handshake uses it.
  */
 
-#pragma GCC optimize("Os")
+#pragma GCC optimize("Os", "no-ipa-ra") // See twl_wifi_probe.c
 
 #include "twl_wifi_wpa.h"
 
