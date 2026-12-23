@@ -18,16 +18,31 @@ static u16 crc16(const u8* data, u32 len) {
 	return crc;
 }
 
-void wfcSlotBuild(wfcSlot* slot, u32 flashAddr, const u8* real, const wfcSavedId* saved, const u8* ssid, u32 ssidLen) {
+void wfcSlotBuild(wfcSlot* slot, u32 flashAddr, const u8* real, const wfcSavedId* saved, const u8* ssid, const u8* addresses) {
 	u8* data = slot->data;
 	const bool realSet = (crc16(real, WFC_SLOT_CRC) == (real[WFC_SLOT_CRC] | (real[WFC_SLOT_CRC+1] << 8)));
 
-	// No address, gateway or DNS means automatic
+	slot->ssid = ssid;
+	for (u32 i = 0; i < WFC_ADDRESSES_SIZE; i++) {
+		slot->addresses[i] = addresses[i];
+	}
+	// 0 means automatic. A DNS server set for DS games is likely there to reach a
+	// replacement for Nintendo's servers.
+	u8* dns = &slot->addresses[WFC_SLOT_DNS - WFC_SLOT_ADDRESSES];
+	if (realSet && real[WFC_SLOT_STATUS] != 0xFF && (dns[0] | dns[1] | dns[2] | dns[3]) == 0) {
+		for (u32 i = 0; i < WFC_DNS_SIZE; i++) {
+			dns[i] = real[WFC_SLOT_DNS+i];
+		}
+	}
+
 	for (u32 i = 0; i < WFC_SLOT_SIZE; i++) {
 		data[i] = 0;
 	}
-	for (u32 i = 0; i < ssidLen && i < 32; i++) {
+	for (u32 i = 0; i < 32; i++) {
 		data[WFC_SLOT_SSID+i] = ssid[i];
+	}
+	for (u32 i = 0; i < WFC_ADDRESSES_SIZE; i++) {
+		data[WFC_SLOT_ADDRESSES+i] = slot->addresses[i];
 	}
 	data[WFC_SLOT_USED] = 1;
 	if (realSet) {

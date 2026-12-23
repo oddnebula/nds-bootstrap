@@ -73,17 +73,19 @@ void twlWifiPatchGame(const cardengineArm7* ce7, const tNDSHeader* ndsHeader, u3
 		// The connection slots are right before the user settings
 		u16 userSettings = 0;
 		u8 realSlot[WFC_SLOT_SIZE];
+		u8 addresses[WFC_ADDRESSES_SIZE];
 		readFirmware(0x20, &userSettings, sizeof(userSettings));
 		const u32 slotAddr = userSettings*8 - 0x400;
 		readFirmware(slotAddr, realSlot, sizeof(realSlot));
-		wfcSlotBuild(engine->slot, slotAddr, realSlot, savedId, profile.ssid, profile.ssidLen);
+		engine->setup->profile = profile;
+		twlWifiSavedAddresses(addresses);
+		wfcSlotBuild(engine->slot, slotAddr, realSlot, savedId, engine->setup->profile.ssid, addresses);
 		for (u32 i = 0; i < WFC_NVRAM_COUNT; i++) {
 			engine->slot->orig[i] = wifi.nvramFuncAddrs[i];
 			arm7[wifi.nvramCalls[i]] = 0xEB000000 | (((engine->nvramHooks[i] - wifi.nvramCallAddrs[i] - 8) >> 2) & 0xFFFFFF); // bl
 		}
 
 		engine->setup->game = wifi.game;
-		engine->setup->profile = profile;
 		engine->setup->ap = ap;
 		arm7[wifi.wlRequest] = 0xE51FF004; // ldr pc, [pc, #-4]
 		arm7[wifi.wlRequest+1] = engine->wlRequestHook;

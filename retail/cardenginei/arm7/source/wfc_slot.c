@@ -11,6 +11,7 @@
 
 #pragma GCC optimize("Os", "no-ipa-ra") // See bootloaderi's twl_wifi_probe.c
 
+#include <nds/bios.h>
 #include "wfc_slot.h"
 
 #define PAGE_SIZE	0x100
@@ -98,15 +99,31 @@ HOOK void wfcSectorEraseHook(u32 addr) {
 	}
 }
 
+// Games clear every slot if the others were never set up. They read back what they
+// write, so the network can only be put back once they're done.
 bool wfcSlotTakeId(wfcSavedId* saved) {
-	if (wfcVirtualSlot.changed == 0 || --wfcVirtualSlot.changed != 0 || wfcVirtualSlot.data[WFC_SLOT_USED] == 0xFF) {
+	if (wfcVirtualSlot.changed == 0 || --wfcVirtualSlot.changed != 0) {
 		return false;
 	}
-	for (u32 i = 0; i < sizeof(saved->id); i++) {
-		saved->id[i] = wfcVirtualSlot.data[WFC_SLOT_USER_ID+i];
+
+	u8* data = wfcVirtualSlot.data;
+	const bool erased = (data[WFC_SLOT_USED] == 0xFF);
+	for (u32 i = 0; i < WFC_SLOT_CRC; i++) {
+		if (i - WFC_SLOT_SSID < 32) {
+			data[i] = wfcVirtualSlot.ssid[i - WFC_SLOT_SSID];
+		} else if (i - WFC_SLOT_ADDRESSES < WFC_ADDRESSES_SIZE) {
+			data[i] = wfcVirtualSlot.addresses[i - WFC_SLOT_ADDRESSES];
+		} else if (i < WFC_SLOT_USED || erased) {
+			data[i] = 0;
+		} else if (i >= WFC_SLOT_USER_ID) {
+			saved->id[i - WFC_SLOT_USER_ID] = data[i];
+		}
 	}
+	data[WFC_SLOT_USED] |= 1;
+	*(u16*)&data[WFC_SLOT_CRC] = swiCRC16(0, data, WFC_SLOT_CRC);
+
 	saved->magic = WFC_ID_MAGIC;
-	return true;
+	return !erased;
 }
 
 #endif // TWL_WIFI

@@ -506,6 +506,7 @@ static u8 selfMac[6];
 #define WIFI_CFG_ADDR		0x1F400
 #define WIFI_CFG_SIZE		0x200
 #define WIFI_CFG_SSID		0x40
+#define WIFI_CFG_ADDRESSES	0xC0
 #define WIFI_CFG_WPA_MODE	0xE7
 #define WIFI_CFG_SSID_LEN	0xE8
 #define WIFI_CFG_SLOT		0xEF
@@ -1379,6 +1380,10 @@ static void checkSavedKey(void) {
 
 	clearBytes(pass, sizeof(pass));
 	clearBytes(derived, sizeof(derived));
+}
+
+void twlWifiSavedAddresses(u8* addresses) {
+	readFirmware(WIFI_CFG_ADDR + targetNetwork->cfgIndex*WIFI_CFG_SIZE + WIFI_CFG_ADDRESSES, addresses, WFC_ADDRESSES_SIZE);
 }
 
 // False if the game couldn't use it

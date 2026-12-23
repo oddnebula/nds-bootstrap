@@ -76,7 +76,12 @@ Each step ends with something checkable in `NDSBTSRP.LOG` on hardware.
    alone if the network isn't found or anything about the game isn't recognized. The driver's buffers go between the
    game's copy of its wireless code and the cheat engine, at `TWL_WIFI_DATA_LOCATION`. That copy includes the
    section's cleared data: in Wild World it ends at 0x037DA734, right before them. If the real slot 1 was never set
-   up, the WFC user ID the game makes is kept in its patch offset cache file.
+   up, the WFC user ID the game makes is kept in its patch offset cache file. Games clear every slot when the others
+   were never set up, so the network is put back a second after the last write. IP and DNS settings come from the saved
+   network. If that has no DNS server set, the one in the real slot 1 is used.
    Checked on a computer with the game's own wireless code. Not yet run on a console.
 7. **Wild World online**: DWC gets an IP and reaches the server (e.g. Wiimmfi), using the game's own TCP/IP stack
    on top of the replaced data path.
+   Checked on a computer: the game's own code joins, gets an address, passes the connection test and makes an account
+   on a simulated network, also with lost packets, a dropped connection and a wrong password. The login server was
+   plain HTTP there. HTTPS, friend login and a real server aren't checked, and none of this has run on a console yet.

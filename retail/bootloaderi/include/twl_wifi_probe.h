@@ -7,4 +7,7 @@
 // if one was found and worked, with what the in-game engine needs to know.
 bool twlWifiStartFirmware(bool join, twlWifiProfile* profile, wmBridgeAp* ap);
 
+// The IP and DNS settings saved with that network, laid out as in a DS slot
+void twlWifiSavedAddresses(u8* addresses);
+
 #endif // TWL_WIFI_PROBE_H
