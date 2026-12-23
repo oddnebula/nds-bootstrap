@@ -2241,9 +2241,11 @@ int arm7_main(void) {
 			NDSTouchscreenMode();
 			*(vu16*)0x4000500 = 0x807F;
 			if (!dsiModeConfirmed || !ROMsupportsDsiMode(&dsiHeaderTemp.ndshdr)) {
+#ifndef LOADERTYPE2
 				if (!i2cBricked && !gameOnFlashcard && !saveOnFlashcard) { // The DLDI driver takes its memory
 					twlWifiFindNetwork(ndsHeader, *(u32*)CARDENGINEI_ARM7_BUFFERED_LOCATION, logging);
 				}
+#endif
 				REG_GPIO_WIFI |= BIT(8);	// Old NDS-Wifi mode
 			}
 		}
@@ -2397,12 +2399,14 @@ int arm7_main(void) {
 		}
 		patchBinary((cardengineArm9*)ce9Location, ndsHeader, moduleParams);
 
+#ifndef LOADERTYPE2
 		if (!dsiModeConfirmed || !ROMsupportsDsiMode(ndsHeader)) {
 			extern u32 newArm7binarySize;
 			wfcSavedId savedId;
 			fileRead((char*)&savedId, &patchOffsetCacheFile, WFC_ID_FILE_OFFSET, sizeof(savedId));
 			twlWifiPatchGame((cardengineArm7*)ce7Location, ndsHeader, newArm7binarySize, &savedId);
 		}
+#endif
 
 		buildRomMap(ndsHeader, moduleParams, laterSdk, usesCloneboot, ROMinRAM);
 

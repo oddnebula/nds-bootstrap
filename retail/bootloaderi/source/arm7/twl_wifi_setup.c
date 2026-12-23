@@ -4,6 +4,8 @@
  * game is only changed if everything needed was found.
  */
 
+#ifndef LOADERTYPE2 // Only for DSiWare, and short of space
+
 #pragma GCC optimize("Os", "no-ipa-ra") // See twl_wifi_probe.c
 
 #include <stddef.h> // NULL
@@ -94,3 +96,5 @@ void twlWifiPatchGame(const cardengineArm7* ce7, const tNDSHeader* ndsHeader, u3
 	dbg_hexa(patch);
 	dbg_printf("\n\n");
 }
+
+#endif // LOADERTYPE2

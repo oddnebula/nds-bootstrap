@@ -3,6 +3,8 @@
  * key unwrap. Written for small size, not speed; only the handshake uses it.
  */
 
+#ifndef LOADERTYPE2 // Only for DSiWare, and short of space
+
 #pragma GCC optimize("Os", "no-ipa-ra") // See twl_wifi_probe.c
 
 #include "../../include/twl_wifi_wpa.h"
@@ -349,3 +351,5 @@ bool wpaAesUnwrap(const u8* kek, const u8* in, u8* out, u32 blocks) {
 	}
 	return true;
 }
+
+#endif // LOADERTYPE2

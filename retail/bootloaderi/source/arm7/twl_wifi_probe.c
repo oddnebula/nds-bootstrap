@@ -15,6 +15,8 @@
  *   Distributed under the Zope Public License 2.1.
  */
 
+#ifndef LOADERTYPE2 // Only for DSiWare, and short of space
+
 // GCC's interprocedural register allocation miscompiles Thumb-1 callers here: a
 // callee returns with "pop {r1}; bx r1", but its caller still expects its own r1.
 // It fed garbage into the WPA2 key derivation, so it has to stay off.
@@ -1750,3 +1752,5 @@ bool twlWifiStartFirmware(bool join, twlWifiProfile* profile, wmBridgeAp* ap) {
 	return networkUsable; // The game can still get online if the test didn't
 }
 #endif
+
+#endif // LOADERTYPE2

@@ -3,6 +3,8 @@
  * cardenginei/arm7/source/wfc_slot.c for how the game gets to see it.
  */
 
+#ifndef LOADERTYPE2 // Only for DSiWare, and short of space
+
 #pragma GCC optimize("Os", "no-ipa-ra") // See twl_wifi_probe.c
 
 #include "wfc_slot.h"
@@ -63,3 +65,5 @@ void wfcSlotBuild(wfcSlot* slot, u32 flashAddr, const u8* real, const wfcSavedId
 	slot->flashAddr = flashAddr;
 	slot->changed = 0;
 }
+
+#endif // LOADERTYPE2
