@@ -27,9 +27,19 @@
 #include <nds/bios.h>
 #include <nds/arm7/i2c.h>
 #include <nds/arm7/serial.h>
+#include "twl_wifi_wpa.h"
+
+// This is also built into the in-game engine, which defines wifiWait to hand
+// control back to the game, and leaves out the logging
+#ifndef TWL_WIFI_ENGINE
 #include "debug_file.h"
 #include "twl_wifi_probe.h"
-#include "twl_wifi_wpa.h"
+
+#define wifiWait swiDelay
+#define HTC_POLL_TRIES		200
+#define HTC_MAX_SEND		256
+#define WIFI_CLOCK		0x40 // HCLK/256
+#endif
 
 #define REG_GPIO_WIFI	*(vu16*)0x4004C04
 #define REG_SCFG_WL	*(vu16*)0x4004020
@@ -356,11 +366,15 @@ static bool bmiWriteSocReg(u32 addr, u32 val) {
 	return bmiSend(msg, sizeof(msg));
 }
 
+#ifndef TWL_WIFI_ENGINE
 static void logValue(const char* name, u32 val) {
 	dbg_printf(name);
 	dbg_hexa(val);
 	dbg_printf("\n");
 }
+#else
+#define logValue(name, val) ((void)(val))
+#endif
 
 // Controller registers changed by the probe, in restore order
 static const u16 sdioSavedRegs[] = {
@@ -395,10 +409,10 @@ static void warmControllerInit(void) {
 	sdioControllerInit();
 	sdioMask16(SDIO_PORT_SEL, 3, 0);
 	sdioMask16(SDIO_CLK_CNT, 0x100, 0);
-	sdioMask16(SDIO_CLK_CNT, 0x2FF, 0x40); // HCLK/256
+	sdioMask16(SDIO_CLK_CNT, 0x2FF, WIFI_CLOCK);
 	sdioMask16(SDIO_CLK_CNT, 0, 0x100);
 	sdioMask16(SDIO_CARD_OPT, 0, BIT(15)); // 1-bit
-	swiDelay(0xF000);
+	wifiWait(0xF000);
 }
 
 // HTC: every message starts with endpoint, flags, payload length, trailer length
@@ -461,7 +475,6 @@ static void warmControllerInit(void) {
 
 // Byte mode transfers can't go past the function's block size
 #define CMD53_MAX_LEN		HTC_BLOCK
-#define HTC_MAX_SEND		256
 #define WMI_BODY		(HTC_HDR + 2)
 
 // The last received message
@@ -635,6 +648,7 @@ static bool sameBytes(const u8* a, const u8* b, u32 len) {
 	return true;
 }
 
+#ifndef TWL_WIFI_ENGINE
 static void logText(const char* name, const u8* text, u32 len) {
 	char line[33];
 	for (u32 i = 0; i < len; i++) {
@@ -645,6 +659,9 @@ static void logText(const char* name, const u8* text, u32 len) {
 	dbg_printf(line);
 	dbg_printf("\n");
 }
+#else
+#define logText(name, text, len)
+#endif
 
 static bool htcSend(u32 payloadLen) {
 	txPut16(2, payloadLen);
@@ -678,19 +695,23 @@ static void htcProcessTrailer(void) {
 	}
 }
 
+static u32 htcPollTries = HTC_POLL_TRIES;
+
 static bool htcRecv(void) {
 	u32 regs[3];
 	u32 attempts;
-	for (attempts = 0; attempts < 200; attempts++) {
+	for (attempts = 0; attempts < htcPollTries; attempts++) {
 		if (!cmd53(false, 0x400, regs, sizeof(regs))) {
 			return false;
 		}
 		if ((regs[0] & 1) && (regs[1] & 0x100)) {
 			break;
 		}
-		swiDelay(0x4000);
+		if (htcPollTries > 1) {
+			wifiWait(0x4000);
+		}
 	}
-	if (attempts == 200) {
+	if (attempts == htcPollTries) {
 		return false;
 	}
 
@@ -784,6 +805,7 @@ static bool wmiCmd32(u16 id, u32 val) {
 	return wmiSend(id, sizeof(u32));
 }
 
+#ifndef TWL_WIFI_ENGINE
 static void readSavedNetworks(void) {
 	savedCount = 0;
 	for (u32 i = 0; i < 3; i++) {
@@ -811,6 +833,9 @@ static void readSavedNetworks(void) {
 	}
 	logValue("Saved networks : ", savedCount);
 }
+#else
+static void readSavedNetworks(void);
+#endif
 
 // Scan result: BSS header, then a beacon body with its information elements after
 // the timestamp, interval and capability fields. Only saved networks are kept.
@@ -1034,20 +1059,7 @@ static bool wpaInstallKey(bool group) {
 	return wmiCmd8(WMI_CMD_SYNCHRONIZE, 0);
 }
 
-// Message 3 of 4: holds the group key, wrapped with our key encryption key
-static void wpaHandleMessage3(u32 key, u16 info, u32 dataLen) {
-	if (!sameBytes(htcBuf + key + EAPOL_KEY_NONCE, anonce, sizeof(anonce))) {
-		logValue("Handshake nonce changed : ", 1);
-		return;
-	}
-
-	// The router missed our reply. Answer again, but never install the same keys
-	// twice, since that would reset their packet counters.
-	if (wpaComplete) {
-		logValue("Handshake 3 of 4 again, send : ", wpaSendKey(info, NULL, NULL, 0));
-		return;
-	}
-
+static bool wpaTakeGroupKey(u32 key, u32 dataLen) {
 	gtkLen = 0;
 	for (u32 pos = 0; pos + 2 <= dataLen; pos += 2 + keyData[pos+1]) {
 		const u32 len = keyData[pos+1];
@@ -1064,9 +1076,38 @@ static void wpaHandleMessage3(u32 key, u16 info, u32 dataLen) {
 	}
 	if (gtkLen == 0) {
 		logValue("Handshake group key missing : ", dataLen);
-		return;
+		return false;
 	}
 	copyBytes(groupRsc, htcBuf + key + EAPOL_KEY_RSC, sizeof(groupRsc));
+	return true;
+}
+
+// The router changes the group key every so often
+static void wpaHandleGroup(u32 key, u16 info, u32 dataLen) {
+	if (!wpaComplete || !wpaTakeGroupKey(key, dataLen)) {
+		return;
+	}
+	logValue("Group key renewal, send : ", wpaSendKey(info, NULL, NULL, 0));
+	logValue("Group key : ", wpaInstallKey(true));
+}
+
+// Message 3 of 4: holds the group key, wrapped with our key encryption key
+static void wpaHandleMessage3(u32 key, u16 info, u32 dataLen) {
+	if (!sameBytes(htcBuf + key + EAPOL_KEY_NONCE, anonce, sizeof(anonce))) {
+		logValue("Handshake nonce changed : ", 1);
+		return;
+	}
+
+	// The router missed our reply. Answer again, but never install the same keys
+	// twice, since that would reset their packet counters.
+	if (wpaComplete) {
+		logValue("Handshake 3 of 4 again, send : ", wpaSendKey(info, NULL, NULL, 0));
+		return;
+	}
+
+	if (!wpaTakeGroupKey(key, dataLen)) {
+		return;
+	}
 
 	logValue("Handshake 3 of 4, send : ", wpaSendKey(info, NULL, NULL, 0));
 	logValue("Pairwise key : ", wpaInstallKey(false));
@@ -1081,6 +1122,7 @@ static void wpaHandleData(void) {
 		return;
 	}
 
+	const u32 mac = pos;
 	const u32 source = pos + 6;
 	u32 type = htcGetBe16(pos + 12);
 	pos += 14;
@@ -1093,6 +1135,14 @@ static void wpaHandleData(void) {
 	}
 	if (type != EAPOL_ETHERTYPE) {
 		dataFrames++;
+#ifdef TWL_WIFI_ENGINE
+		if (wpaComplete) {
+			const u32 llc = mac + 14;
+			twlWifiReceived(htcBuf + mac, htcBuf + source, htcBuf + llc, end - llc);
+		}
+#else
+		(void)mac;
+#endif
 		return;
 	}
 
@@ -1159,6 +1209,9 @@ static void wpaHandleData(void) {
 			break;
 		case EAPOL_INFO_PAIRWISE | EAPOL_INFO_MIC:
 			wpaHandleMessage3(key, info, dataLen);
+			break;
+		case EAPOL_INFO_MIC:
+			wpaHandleGroup(key, info, dataLen);
 			break;
 		default:
 			logValue("EAPOL other : ", info);
@@ -1274,6 +1327,7 @@ static int wmiScan(void) {
 	return finished ? 0 : -56;
 }
 
+#ifndef TWL_WIFI_ENGINE
 // Checks the saved key against the saved password, and prefers the password. Only
 // logs whether things are present and whether they match, never the values.
 static void checkSavedKey(void) {
@@ -1306,10 +1360,17 @@ static void checkSavedKey(void) {
 	clearBytes(pass, sizeof(pass));
 	clearBytes(derived, sizeof(derived));
 }
+#endif
+
+#ifdef TWL_WIFI_ENGINE
+static int wifiStayOnline(void);
+#endif
 
 // Stops scanning and asks the firmware to join the network, as Calico does
 static int wmiJoin(void) {
+#ifndef TWL_WIFI_ENGINE
 	checkSavedKey();
+#endif
 
 	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_BSS_FILTER, 8)) return -62;
 	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_PROBED_SSID, 35)) return -63;
@@ -1380,6 +1441,9 @@ static int wmiJoin(void) {
 	if (!wmiWaitFor(&wpaComplete, 40)) return wifiDisconnected ? -76 : -77;
 	logValue("WPA2 handshake complete : ", 1);
 
+#ifdef TWL_WIFI_ENGINE
+	return wifiStayOnline();
+#else
 	// Encrypted traffic from the router shows the keys work
 	for (int silent = 0, i = 0; i < 300 && silent < 8 && !wifiDisconnected; i++) {
 		if (wmiPump()) {
@@ -1395,6 +1459,7 @@ static int wmiJoin(void) {
 
 	wmiCmd(WMI_CMD_DISCONNECT);
 	return wifiDisconnected ? -78 : 0;
+#endif
 }
 
 static int wmiConnect(void) {
@@ -1489,7 +1554,7 @@ static void wifiClearSecrets(void) {
 static int restartFirmware(u32 hostInterest) {
 	writeInternWord53(0x00004000, 0x00000100);
 	if (sdioError) return -25;
-	swiDelay(0x80000);
+	wifiWait(0x80000);
 	const u32 resetCause = readInternWord53(0x000040C0);
 	if (sdioError) return -26;
 	logValue("Reset cause : ", resetCause);
@@ -1520,7 +1585,7 @@ static int restartFirmware(u32 hostInterest) {
 	for (attempts = 0; attempts < 2000 && !ready; attempts++) {
 		ready = readInternWord53(hostInterest + 0x58);
 		if (sdioError) return -36;
-		swiDelay(0x2000);
+		wifiWait(0x2000);
 	}
 	logValue("Firmware start attempts : ", attempts);
 	logValue("Board init after start : ", ready);
@@ -1567,6 +1632,7 @@ static int startFirmware(void) {
 	return ret;
 }
 
+#ifndef TWL_WIFI_ENGINE
 void twlWifiStartFirmware(void) {
 	dbg_printf("twlWifiStartFirmware:\n");
 
@@ -1597,4 +1663,4 @@ void twlWifiStartFirmware(void) {
 	logValue("First failed stat : ", sdioFirstErrStat);
 	dbg_printf("\n");
 }
-
+#endif

@@ -268,18 +268,6 @@ static void aesExpandKey(const u8* key, u8* roundKeys) {
 	}
 }
 
-static inline u8 aesMul(u8 x, u8 factor) {
-	u8 result = 0;
-	while (factor) {
-		if (factor & 1) {
-			result ^= x;
-		}
-		x = xtime(x);
-		factor >>= 1;
-	}
-	return result;
-}
-
 static void aesDecrypt(const u8* roundKeys, u8* s) {
 	for (u32 i = 0; i < 16; i++) {
 		s[i] ^= roundKeys[160+i];
@@ -300,13 +288,22 @@ static void aesDecrypt(const u8* roundKeys, u8* s) {
 			break;
 		}
 
-		// Inverse MixColumns
+		// Inverse MixColumns, as a small correction and the forward one
 		for (u32 c = 0; c < 16; c += 4) {
-			const u8 a = s[c], b = s[c+1], d = s[c+2], e = s[c+3];
-			s[c+0] = aesMul(a, 14) ^ aesMul(b, 11) ^ aesMul(d, 13) ^ aesMul(e, 9);
-			s[c+1] = aesMul(a, 9) ^ aesMul(b, 14) ^ aesMul(d, 11) ^ aesMul(e, 13);
-			s[c+2] = aesMul(a, 13) ^ aesMul(b, 9) ^ aesMul(d, 14) ^ aesMul(e, 11);
-			s[c+3] = aesMul(a, 11) ^ aesMul(b, 13) ^ aesMul(d, 9) ^ aesMul(e, 14);
+			u8* p = s + c;
+			const u8 u = xtime(xtime(p[0] ^ p[2]));
+			const u8 v = xtime(xtime(p[1] ^ p[3]));
+			p[0] ^= u;
+			p[1] ^= v;
+			p[2] ^= u;
+			p[3] ^= v;
+
+			const u8 first = p[0];
+			const u8 all = p[0] ^ p[1] ^ p[2] ^ p[3];
+			p[0] ^= all ^ xtime(p[0] ^ p[1]);
+			p[1] ^= all ^ xtime(p[1] ^ p[2]);
+			p[2] ^= all ^ xtime(p[2] ^ p[3]);
+			p[3] ^= all ^ xtime(p[3] ^ first);
 		}
 	}
 }
