@@ -549,6 +549,8 @@ static u32 controlMessages = 0;
 static u32 eventMessages = 0;
 static u32 dataMessages = 0;
 static u32 eapolMessages = 0;
+static bool eapolSeen = false; // Since the last try to join
+#define JOIN_TRIES		5
 
 // WPA2 handshake state
 #define EAPOL_ETHERTYPE		0x888E
@@ -868,6 +870,7 @@ static void handleBss(void) {
 	bool ccmp = false;
 	bool psk = false;
 	u8 groupCipher = 0;
+	u16 capabilities = 0; // Bits 6 and 7: management frame protection
 	for (u32 ie = body + 12; ie + 2 <= end; ie += 2 + htcBuf[ie+1]) {
 		const u8 id = htcBuf[ie];
 		const u8 len = htcBuf[ie+1];
@@ -891,6 +894,9 @@ static void handleBss(void) {
 				for (u32 i = 0; i < akmCount && pos + 4 <= ie + 2 + len; i++, pos += 4) {
 					psk |= (htcBuf[pos+3] == 2);
 				}
+				if (pos + 2 <= ie + 2 + len) {
+					capabilities = htcGet16(pos);
+				}
 			}
 		}
 	}
@@ -906,6 +912,7 @@ static void handleBss(void) {
 		logValue(" MHz : ", htcGet16(hdr));
 		logValue(" SNR : ", snr);
 		logValue(" CCMP and PSK : ", ccmp && psk);
+		logValue(" RSN capabilities : ", capabilities);
 		if (ccmp && psk && (targetNetwork == NULL || snr > targetSnr)) {
 			targetNetwork = net;
 			targetSnr = snr;
@@ -1162,6 +1169,7 @@ static void wpaHandleData(void) {
 	}
 
 	eapolMessages++;
+	eapolSeen = true;
 
 	const u32 eapol = pos;
 	const u32 key = eapol + EAPOL_HDR;
@@ -1407,6 +1415,29 @@ static bool reportNetwork(void) {
 static int wifiStayOnline(void);
 #endif
 
+static bool wmiSendConnect(void) {
+	if (!wmiBegin()) return false;
+	txBuf[WMI_BODY+0] = 1; // Infrastructure
+	txBuf[WMI_BODY+1] = 1; // Open system authentication
+	txBuf[WMI_BODY+2] = WMI_AUTH_WPA2_PSK;
+	txBuf[WMI_BODY+3] = WMI_CIPHER_AES;
+	txBuf[WMI_BODY+5] = (targetGroupCipher == 2) ? WMI_CIPHER_TKIP : WMI_CIPHER_AES;
+	txBuf[WMI_BODY+7] = targetNetwork->ssidLen;
+	txCopy(WMI_BODY + 8, targetNetwork->ssid, targetNetwork->ssidLen);
+	txPut16(WMI_BODY+40, targetMhz);
+	txCopy(WMI_BODY + 42, targetBssid, sizeof(targetBssid));
+	return wmiSend(WMI_CMD_CONNECT, 52);
+}
+
+// The firmware keeps trying to join until it's told to stop, even when the router
+// disconnected us
+static void wmiLeave(void) {
+	wifiDisconnected = false;
+	if (!sdioError && wmiCmd(WMI_CMD_DISCONNECT)) {
+		wmiWaitFor(&wifiDisconnected, 3);
+	}
+}
+
 // Stops scanning and asks the firmware to join the network, as Calico does
 static int wmiJoin(void) {
 	if (!wmiBegin() || !wmiSend(WMI_CMD_SET_BSS_FILTER, 8)) return ERR(62);
@@ -1462,20 +1493,26 @@ static int wmiJoin(void) {
 	if (!wmiCmd8(WMI_CMD_SET_DISC_TIMEOUT, 2)) return ERR(71);
 	if (!wmiCmd8(WMI_CMD_SET_KEEP_ALIVE, 0)) return ERR(72);
 
-	if (!wmiBegin()) return ERR(73);
-	txBuf[WMI_BODY+0] = 1; // Infrastructure
-	txBuf[WMI_BODY+1] = 1; // Open system authentication
-	txBuf[WMI_BODY+2] = WMI_AUTH_WPA2_PSK;
-	txBuf[WMI_BODY+3] = WMI_CIPHER_AES;
-	txBuf[WMI_BODY+5] = (targetGroupCipher == 2) ? WMI_CIPHER_TKIP : WMI_CIPHER_AES;
-	txBuf[WMI_BODY+7] = targetNetwork->ssidLen;
-	txCopy(WMI_BODY + 8, targetNetwork->ssid, targetNetwork->ssidLen);
-	txPut16(WMI_BODY+40, targetMhz);
-	txCopy(WMI_BODY + 42, targetBssid, sizeof(targetBssid));
-	if (!wmiSend(WMI_CMD_CONNECT, 52)) return ERR(73);
+	// Some routers accept the join, but don't always start the handshake
+	for (int tries = JOIN_TRIES; ; ) {
+		wifiAssociated = false;
+		wifiDisconnected = false;
+		eapolSeen = false;
+		ptkReady = false;
+		verifiedReplaySet = false;
+		if (!wmiSendConnect()) return ERR(73);
+		if (wmiWaitFor(&wifiAssociated, 10) && wmiWaitFor(&eapolSeen, 5)) break;
 
-	if (!wmiWaitFor(&wifiAssociated, 40)) return wifiDisconnected ? ERR(74) : ERR(75);
-	if (!wmiWaitFor(&wpaComplete, 40)) return wifiDisconnected ? ERR(76) : ERR(77);
+		const int ret = wifiAssociated ? ERR(77) : (wifiDisconnected ? ERR(74) : ERR(75));
+		logValue("No handshake, tries left : ", tries - 1);
+		wmiLeave();
+		if (--tries == 0 || sdioError || wifiStopping()) return ret;
+	}
+	if (!wmiWaitFor(&wpaComplete, 40)) {
+		const int ret = wifiDisconnected ? ERR(76) : ERR(78);
+		wmiLeave();
+		return ret;
+	}
 	logValue("WPA2 handshake complete : ", 1);
 
 #ifdef TWL_WIFI_ENGINE
@@ -1495,7 +1532,7 @@ static int wmiJoin(void) {
 	logValue("Still connected : ", !wifiDisconnected);
 
 	wmiCmd(WMI_CMD_DISCONNECT);
-	return wifiDisconnected ? ERR(78) : 0;
+	return wifiDisconnected ? ERR(80) : 0;
 #endif
 }
 
@@ -1710,6 +1747,6 @@ bool twlWifiStartFirmware(bool join, twlWifiProfile* profile, wmBridgeAp* ap) {
 	logValue("First failed arg : ", sdioFirstErrArg);
 	logValue("First failed stat : ", sdioFirstErrStat);
 	dbg_printf("\n");
-	return ret == 0 && networkUsable;
+	return networkUsable; // The game can still get online if the test didn't
 }
 #endif
